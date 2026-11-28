@@ -530,6 +530,16 @@ today is the hub's own ground: finding one thing among many, and saying how to u
   newest messages, cut short, searched behind names, classes and owners, the
   reason quoting the words found; never a restricted dataset's. That closes U17 but for 7,
   which is parked (above).
+  Measured again 2026-11-28 with those words in, and a card's purpose (`about`),
+  every one written past its cap (a 120-character message, 500-character notes, a
+  280-character purpose, some of them not ASCII): the lean listing at 1,001
+  datasets is 912 KB, 0.05 s; the words added 540 KB, about 540 bytes a dataset at
+  the caps. The bench's text is the same for every dataset, so its gzipped size
+  (12 KB) says nothing; real words compress perhaps four to one, so a proxy would
+  send some 230 KB. This is the cost the owner's "search stays light" weighs: if a
+  server without a proxy, or a slow link, finds the first search slow, the first
+  thing to cut is the messages (two of 80 characters instead of three of 100),
+  then the notes to 160.
 
 Looked at and not taken: discussions and pull requests on a dataset (the paired git
 repository's host has them); collections and likes (stars and groups cover it until

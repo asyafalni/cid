@@ -5,10 +5,16 @@
 # across twenty groups, each with four pictures that have thumbnails, two
 # classes and a release; then the listing is timed and sized.
 #
+# Each commit, release and card carries words as people write them (a
+# commit message over 100 characters, release notes over 500, a purpose
+# over 240, some of them not ASCII), so the listing's search fields are
+# measured at their caps.
+#
 # Needs: docker compose -f docker-compose.test.yml up -d --wait, a
 # ReleaseFast `zig build`, ffmpeg. From the repository root:
 #   sh tests/bench/listing_1k.sh            # seed if needed, then measure
 #   KEEP=1 sh tests/bench/listing_1k.sh     # leave the server up on PORT
+#   RESEED=1 sh tests/bench/listing_1k.sh   # drop cid_bench and seed it again
 # The browser's side (a keystroke to its results) is web/e2e/bench.spec.ts
 # with BENCH_LISTING set to the server's address.
 set -eu
@@ -26,6 +32,7 @@ compose() { docker compose -f docker-compose.test.yml "$@"; }
 psql() { compose exec -T timescaledb psql -qtA -U cid -d cid_bench -v ON_ERROR_STOP=1 "$@"; }
 api() { curl -sf -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' "$@"; }
 
+[ -z "${RESEED:-}" ] || compose exec -T timescaledb psql -q -U cid -d cid_test -c "DROP DATABASE IF EXISTS cid_bench"
 compose exec -T timescaledb psql -qtA -U cid -d cid_test -c "SELECT 1 FROM pg_database WHERE datname = 'cid_bench'" | grep -q 1 ||
   compose exec -T timescaledb psql -q -U cid -d cid_test -c "CREATE DATABASE cid_bench"
 "$CID" admin setup >/dev/null 2>&1 || true
@@ -35,6 +42,12 @@ compose exec -T timescaledb psql -qtA -U cid -d cid_test -c "SELECT 1 FROM pg_da
 SERVE=$!
 trap '[ -n "${KEEP:-}" ] || kill $SERVE 2>/dev/null; [ -n "${KEEP:-}" ] || rm -rf "$WORK"' EXIT
 for _ in $(seq 100); do curl -sf "$CID_SERVER/v0/ping" >/dev/null && break; sleep 0.1; done
+
+# Words as people write them, longer than what the listing keeps.
+MESSAGE='Four frames from the north-east camera, boxed by the detector and checked by a reviewer; two night shots dropped for glare'
+NOTES='Second pass over the north-east camera. Boxes redrawn where the detector cut a cyclist in two; the class \"truck\" no longer holds pick-ups, which are \"car\" now; two frames moved to val so the night shots are tested. Café signage near the station is labelled \"sign\", not \"shop\". Known gap: rain at dusk is under-represented, about one frame in fifty. Next release brings the south-west camera and its 4,000 frames, labelled under policy p2.'
+
+PURPOSE='Street photos from the north-east camera with every vehicle, person, light and sign boxed, for training and testing the street detector at night and in rain; collected over six weeks, reviewed by two people, released monthly with notes on what changed and why.'
 
 have=$(psql -c "SELECT count(*) FROM datasets")
 if [ "$have" -lt "$DATASETS" ]; then
@@ -83,8 +96,9 @@ INSERT INTO annotation_revisions (dataset_id, branch, annotation_id, item_id, op
 SQL
   i=0
   for name in $(psql -c "SELECT name FROM datasets d WHERE NOT EXISTS (SELECT 1 FROM commits c WHERE c.dataset_id = d.dataset_id) ORDER BY name"); do
-    api -X POST "$CID_SERVER/v0/datasets/$name/-/commit" -d '{"message":"four frames","author":"agent:bench"}' >/dev/null
-    [ $((i % 3)) -eq 0 ] || api -X POST "$CID_SERVER/v0/datasets/$name/-/tag" -d '{"name":"v1.0.0"}' >/dev/null
+    api -X POST "$CID_SERVER/v0/datasets/$name/-/commit" -d "{\"message\":\"$MESSAGE\",\"author\":\"agent:bench\"}" >/dev/null
+    [ $((i % 3)) -eq 0 ] || api -X POST "$CID_SERVER/v0/datasets/$name/-/tag" -d "{\"name\":\"v1.0.0\",\"notes\":\"$NOTES\"}" >/dev/null
+    api -X PUT "$CID_SERVER/v0/datasets/$name/-/card" -d "{\"card\":{\"purpose\":\"$PURPOSE\"}}" >/dev/null
     i=$((i + 1))
     [ $((i % 200)) -eq 0 ] && echo "  $i committed"
   done
@@ -99,6 +113,12 @@ for run in 1 2 3 4 5; do
     -H "Authorization: Bearer $TOKEN" "$CID_SERVER/v0/datasets?mosaic=0"
 done
 gzip -c "$WORK/listing.json" | wc -c | sed 's/^/listing gzipped: /; s/$/ bytes/'
+# The lean listing the dashboard and the MCP door read.
+for run in 1 2 3; do
+  curl -s -o "$WORK/lean.json" -w "lean listing $run: %{time_total} s, %{size_download} bytes\n" \
+    -H "Authorization: Bearer $TOKEN" "$CID_SERVER/v0/datasets?mosaic=0"
+done
+gzip -c "$WORK/lean.json" | wc -c | sed 's/^/lean listing gzipped: /; s/$/ bytes/'
 curl -s -o /dev/null -w "listing with every link: %{time_total} s, %{size_download} bytes\n" \
   -H "Authorization: Bearer $TOKEN" "$CID_SERVER/v0/datasets"
 names=$(psql -c "SELECT string_agg('\"' || name || '\"', ',') FROM (SELECT name FROM datasets ORDER BY name LIMIT 60) s")
