@@ -329,6 +329,24 @@ data or over a picture (3.4).
     with its chip; `class:` and `owner:` stay in the search.
   - A mistyped word is forgiven only when no dataset holds it as typed, so one
     more letter never finds more.
+  - **What it reads of a dataset is its title and its description, never its
+    files** (the owner's words, 2026-11-28): the name, and what its owners wrote
+    it is for (the card's `purpose`, or `description`, its first 240 characters
+    in the listing). A description found is quoted as the reason ("about: …").
+    Beside those, only what the listing already had: classes, owners, file
+    types, the newest release's notes and three commit messages. The description
+    is on the home page's card (two lines) and whole on the dataset's own page,
+    with the card's other fields.
+  - **It guesses who is asking.** Among matches as good as each other, the
+    datasets this person starred or opened lately come first, then the one read
+    more. It never lifts a worse match over a better one.
+  - **It stays light, by the owner's rule (2026-11-28):** smart and predictive
+    over the small listing the browser already holds, never an index of
+    everything. No search index on the server, no request per keystroke; search
+    gets better by ranking and guessing better, not by storing more. Anything
+    that would need a table or an index kept only for search is the owner's
+    decision first (the per-file path index is parked on exactly this,
+    `docs/roadmap.md`, U17).
   - The home page draws 60 cards and more as the end nears ("Show more" does it
     by hand), so a server with a thousand datasets opens as fast as one with ten.
     Measured at 1,001 datasets (`tests/bench/listing_1k.sh`, 2026-11-28): the

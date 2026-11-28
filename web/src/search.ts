@@ -1,9 +1,15 @@
 import type { DatasetSummary } from './api';
+import { recentDatasets } from './recent';
 
 // Search, the front door (docs/dashboard.md §4.1, roadmap U17): one engine
 // behind the top-bar box, the home page and the palette, so a thing found
 // in one is found in all, in the same order. It works on the listing the
 // browser already holds: no request per keystroke.
+//
+// It stays light on purpose (the owner's rule, 2026-11-28): smart and
+// predictive over the small listing already here, never an index of
+// everything. Getting better means ranking and guessing better, not
+// storing more.
 //
 // Words in any order, every one of them found somewhere. A name's start
 // beats its middle, the last part of a path beats a folder above it, a
@@ -193,6 +199,13 @@ function find(d: DatasetSummary, word: string, loose: boolean): Found | null {
   }
   if (d.kind === word || (word === 'dataset' && d.kind !== 'model')) offer({ score: 15, why: d.kind });
   if (d.latest_release && d.latest_release.toLowerCase().includes(word)) offer({ score: 15, why: `release ${d.latest_release}` });
+  // What it is for, in its owners' words: next to the name, the thing a
+  // person is likeliest to remember a dataset by.
+  if (d.about) {
+    const text = d.about.toLowerCase();
+    const at = text.indexOf(word);
+    if (at !== -1) offer({ score: at === 0 || breaks.test(text[at - 1]) ? 48 : 42, why: `about: “${around(d.about, at, word.length)}”` });
+  }
   // What people wrote: the newest release's notes, then the newest commit
   // messages. A word there is a weaker reason than one in the name, and
   // the reason quotes a little of it.
@@ -267,16 +280,28 @@ function hit(d: DatasetSummary, words: string[], loose: ReadonlySet<string>): Hi
   return { dataset: d, score, marks: merged(marks), why };
 }
 
+/** How much being this person's own counts: less than the step between
+ * two kinds of match (ten), so it orders equals and near equals and never
+ * lifts a worse match over a better one. */
+const own_most = 6;
+
 /** The datasets the words find, best first. No words: all of them, as given.
- * Equal scores go to the one read more, then by name, so the order is the
- * same everywhere and never the server's. */
+ * Among matches as good as each other, the ones this person starred or
+ * opened lately come first (the likeliest to be meant, and it costs
+ * nothing: the star is in the listing, the visits in this browser), then
+ * the one read more, then by name, so the order is the same everywhere
+ * and never the server's. */
 export function search(datasets: DatasetSummary[], q: string | undefined): Hit[] {
   if ((q ?? '').trim() === '') return datasets.map((d) => ({ dataset: d, score: 0, marks: [], why: [] }));
   const ask = matcher(datasets, q);
+  const recent = recentDatasets();
   const hits: Hit[] = [];
   for (const d of datasets) {
     const h = ask(d);
-    if (h) hits.push(h);
+    if (!h) continue;
+    const visited = recent.indexOf(d.name);
+    h.score += Math.max(d.starred ? own_most : 0, visited === -1 ? 0 : Math.max(own_most - 1 - visited, 1));
+    hits.push(h);
   }
   // Filter words alone rank nothing: the order given is kept.
   if (wordsOf(q).length === 0) return hits;

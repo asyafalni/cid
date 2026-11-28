@@ -212,7 +212,7 @@ export function Home() {
             value={typed}
             onChange={(e) => setTyped(e.target.value)}
           />
-          <p className="home-hint">Names, classes, file types, owners and releases, in any order; a typo is forgiven. Narrow with kind: type: class: owner: group: health:</p>
+          <p className="home-hint">Names and descriptions, classes, file types, owners and releases, in any order; a typo is forgiven. Narrow with kind: type: class: owner: group: health:</p>
         </div>
       </header>
 
@@ -329,6 +329,7 @@ export function Home() {
                       {d.owners.length > 0 && <span className="quiet"> · owned by {d.owners.join(', ')}</span>}
                       {why(d)}
                     </p>
+                    {d.about && <p className="ds-card-about">{d.about}</p>}
                     <p className="ds-card-facts data">
                       <Facts d={d} />
                     </p>

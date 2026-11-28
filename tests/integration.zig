@@ -4203,6 +4203,26 @@ test "sniffing: a CLI-pushed PNG earns its type, dimensions and preview" {
     try std.testing.expectEqual(@as(usize, 1), card.mosaic.len);
     try std.testing.expectEqualStrings(&hh, card.mosaic[0].hash);
 
+    // What search reads of a dataset is its name and what its owners wrote
+    // it is for (the card's purpose, cut short), never its files; a
+    // restricted dataset's card stays out of the listing.
+    {
+        const put = cid.api.handle(arena, &deps, &scope, "PUT", "/v0/datasets/test/datasets/sniff/-/card", "Bearer test-token", "{\"card\":{\"purpose\":\"Street corners at dusk, for the night detector.\",\"license\":\"internal\"}}");
+        try std.testing.expectEqual(std.http.Status.ok, put.status);
+        const About = struct { name: []const u8, about: ?[]const u8 };
+        const open_listing = cid.api.handle(arena, &deps, &scope, "GET", "/v0/datasets?mosaic=0", "Bearer test-token", "");
+        const seen = try std.json.parseFromSliceLeaky(struct { datasets: []const About }, arena, open_listing.body, .{ .ignore_unknown_fields = true });
+        for (seen.datasets) |d| if (std.mem.eql(u8, d.name, "test/datasets/sniff")) {
+            try std.testing.expectEqualStrings("Street corners at dusk, for the night detector.", d.about.?);
+        };
+        _ = try db.exec(&fscope, "UPDATE datasets SET restricted = true WHERE name = 'test/datasets/sniff'", .{});
+        const shut_listing = cid.api.handle(arena, &deps, &scope, "GET", "/v0/datasets?mosaic=0", "Bearer test-token", "");
+        _ = try db.exec(&fscope, "UPDATE datasets SET restricted = false WHERE name = 'test/datasets/sniff'", .{});
+        const hidden = try std.json.parseFromSliceLeaky(struct { datasets: []const About }, arena, shut_listing.body, .{ .ignore_unknown_fields = true });
+        for (hidden.datasets) |d| if (std.mem.eql(u8, d.name, "test/datasets/sniff")) try std.testing.expect(d.about == null);
+        try std.testing.expect(std.mem.indexOf(u8, shut_listing.body, "dusk") == null);
+    }
+
     // The lean listing, as the dashboard asks for it: no link, but how many
     // pictures the card has; then the links for the cards it draws, by name.
     // A name the server does not hold is simply not answered.

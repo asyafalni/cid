@@ -4147,3 +4147,30 @@ mark {
   text-align: center;
   font-size: 0.85rem;
 }
+
+/* What a dataset is for, in its owners' words: two lines on its card,
+   the whole of it on its own page. */
+.ds-card-about {
+  margin: var(--space-1) 0 0;
+  font-size: 0.875rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card-text {
+  margin: 0 0 var(--space-4);
+  display: grid;
+  gap: var(--space-3);
+}
+
+.card-text dt {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+}
+
+.card-text dd {
+  margin: 0;
+  white-space: pre-line;
+}

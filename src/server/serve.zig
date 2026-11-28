@@ -191,7 +191,9 @@ fn dispatch(deps: *api.Deps, s: signin.Session, c: *nilo.Ctx) !void {
         try std.fmt.allocPrint(arena, "{s}?{s}", .{ c.path().view(), qs.view() });
 
     const auth: ?[]const u8 = if (c.header("authorization")) |h| h.view() else null;
-    const body: []const u8 = if (c.method == .POST) (try c.body()).view() else "";
+    // POST and PUT carry a body (a card is written with PUT): it was read
+    // for POST alone, so over real HTTP a card could never be saved.
+    const body: []const u8 = if (c.method == .POST or c.method == .PUT) (try c.body()).view() else "";
 
     // The Ctx is the Scope every query runs under; the pool underneath
     // makes requests genuinely concurrent (the old single-connection

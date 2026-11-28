@@ -1088,6 +1088,11 @@ test('search answers as you type on every page: ranked, a typo forgiven, and it 
   await expect(box).toBeFocused();
   const results = page.getByRole('listbox', { name: 'Search results' });
 
+  // It guesses who is asking: among matches as good as each other, the
+  // dataset this person opened last comes first (this page is demo's).
+  await box.fill('e2e');
+  await expect(results.getByRole('option').first()).toContainText('e2e/datasets/demo');
+
   // One letter wrong still finds it, the matched part of the name marked.
   await box.fill('boxs');
   const boxes = results.getByRole('option', { name: /e2e\/datasets\/boxes/ });
@@ -1176,6 +1181,37 @@ test('search answers as you type on every page: ranked, a typo forgiven, and it 
   await page.keyboard.press('Control+k');
   await page.getByRole('dialog', { name: 'Jump to' }).getByRole('combobox').fill('boxs');
   await expect(page.getByRole('dialog', { name: 'Jump to' }).getByRole('option', { name: /e2e\/datasets\/boxes/ })).toBeVisible();
+});
+
+test('a dataset is found by what its owners wrote it is for, shown on its card and its page', async ({ page }) => {
+  await signIn(page);
+  // The card is the owners' to write (through the API today): its purpose
+  // is the dataset's description.
+  const put = await page.request.put('/v0/datasets/e2e/datasets/tree/-/card', {
+    headers: { authorization: 'Bearer e2e-dashboard-token' },
+    data: { card: { purpose: 'Orchard rows photographed at dusk, for the fruit counter.', license: 'internal' } },
+  });
+  expect(put.ok()).toBe(true);
+
+  // Its own page says it, field by field.
+  await page.goto('/d/e2e/datasets/tree');
+  const card = page.getByRole('region', { name: 'Dataset card' });
+  await expect(card.locator('.card-text')).toContainText('Orchard rows photographed at dusk');
+  await expect(card.locator('.card-text')).toContainText('License');
+
+  // A word of the description finds it from any page, and says where.
+  await page.keyboard.press('/');
+  const box = page.getByRole('combobox', { name: 'Search datasets' });
+  await box.fill('orchard');
+  const hit = page.getByRole('listbox', { name: 'Search results' }).getByRole('option', { name: /e2e\/datasets\/tree/ });
+  await expect(hit).toContainText('about:');
+  await expect(hit).toContainText('Orchard');
+
+  // The home page's card shows it, and its search finds it too.
+  await page.goto('/?q=fruit+counter');
+  const found = page.locator('.ds-card', { has: page.getByRole('link', { name: 'e2e/datasets/tree', exact: true }) });
+  await expect(found.locator('.ds-card-about')).toContainText('Orchard rows photographed at dusk');
+  await expect(page.locator('.ds-card')).toHaveCount(1);
 });
 
 test('home: the sidebar narrows by group and by filter, each value counted against the others', async ({ page }) => {

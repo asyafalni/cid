@@ -620,6 +620,7 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         starred: bool,
         owners: ?[]const u8,
         latest_release: ?[]const u8,
+        about: ?[]const u8,
         notes: ?[]const u8,
         messages: ?[]const u8,
         last_push: ?[]const u8,
@@ -639,6 +640,11 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         // For search (roadmap U17): the newest release's notes and main's
         // newest commit messages, each cut short, since the listing goes to
         // every page. Never a restricted dataset's: its words are content.
+        // What the dataset is for, in its owners' words: the card's purpose
+        // (or its description), cut short. A dataset's title and this are
+        // what search reads of it; never its files.
+        "  CASE WHEN d.restricted THEN NULL ELSE (SELECT left(coalesce(nullif(k.body->>'purpose', ''), nullif(k.body->>'description', '')), " ++ listing_notes ++ ") " ++
+        "   FROM dataset_cards k WHERE k.dataset_id = d.dataset_id) END AS about, " ++
         "  CASE WHEN d.restricted THEN NULL ELSE (SELECT left(r.notes, " ++ listing_notes ++ ") FROM refs r " ++
         "   WHERE r.dataset_id = d.dataset_id AND r.kind = 'release' AND r.notes IS NOT NULL " ++
         "   ORDER BY r.commit_id DESC LIMIT 1) END AS notes, " ++
@@ -669,6 +675,9 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         restricted: bool,
         default_format: []const u8,
         latest_release: ?[]const u8,
+        /// What it is for: the card's purpose, cut short (none for a
+        /// restricted dataset, or one whose owners wrote none).
+        about: ?[]const u8,
         /// The newest release's notes, cut short (none for a restricted dataset).
         notes: ?[]const u8,
         /// Main's newest commit messages, newest first, each its first line
@@ -752,6 +761,7 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
             .restricted = row.restricted,
             .default_format = row.default_format,
             .latest_release = row.latest_release,
+            .about = row.about,
             .notes = row.notes,
             .messages = try splitLines(arena, row.messages orelse ""),
             .last_push = row.last_push,

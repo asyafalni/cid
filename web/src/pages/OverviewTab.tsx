@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ApiError, commitAlias, getBrowse, getDeployKeys, getSubsetSize, type Overview, type Pin } from '../api';
+import { ApiError, commitAlias, getBrowse, getDeployKeys, getSubsetSize, type Overview, type Pin, getCard } from '../api';
 import { extOf, textLike } from '../browseFilter';
 import { hfRepoId, humanBytes } from '../format';
 import { AnnotationOverlay } from '../overlays';
@@ -36,6 +36,7 @@ export function OverviewTab({
           {o.items.toLocaleString()} {o.items === 1 ? 'item' : 'items'} · {humanBytes(o.bytes)}
           {o.classes.length > 0 && <> · {o.classes.length} classes</>}
         </p>
+        <CardText name={o.name} />
         {/* The pinned release's own words, when its maker gave it any. */}
         {pinned && o.commits.find((c) => c.release === pinned)?.notes && (
           <p className="release-notes">
@@ -109,7 +110,7 @@ export function OverviewTab({
         <Lineage overview={o} />
         <DeployKeys name={o.name} noun={o.kind === 'model' ? 'model' : 'dataset'} />
         <p className="quiet">
-          Purpose, collection method and known gaps are written by the owners in the{' '}
+          Purpose, collection method and known gaps are the owners' to write, in the{' '}
           {o.kind === 'model' ? "model's" : "dataset's"} card; each release keeps a copy, shown in its git repository's README.
         </p>
       </section>
@@ -529,6 +530,40 @@ function fiftyoneSnippet(o: Overview, pinned: string | null, folder: string): st
 // tools an agent's.
 function agentSnippet(): string {
   return `claude mcp add --transport http cid ${location.origin}/mcp \\\n  --header "Authorization: Bearer <your cid personal token>"`;
+}
+
+// What the owners wrote of it (the card's fields), in the order the git
+// repository's README gives them: the known ones first, then any others
+// by name. Nothing when no card is written.
+const cardFields: [string, string][] = [
+  ['purpose', 'Purpose'],
+  ['description', 'Description'],
+  ['collection', 'How it was collected'],
+  ['license', 'License'],
+  ['provenance', 'Provenance'],
+  ['known_gaps', 'Known gaps'],
+];
+
+function CardText({ name }: { name: string }) {
+  const card = useQuery({ queryKey: ['card', name], queryFn: () => getCard(name) });
+  const body = card.data?.card;
+  if (!body) return null;
+  const known = cardFields.filter(([key]) => typeof body[key] === 'string' && body[key] !== '');
+  const others = Object.keys(body)
+    .filter((key) => !cardFields.some(([k]) => k === key) && typeof body[key] === 'string' && body[key] !== '' && key !== 'cover')
+    .sort()
+    .map((key): [string, string] => [key, key.replaceAll('_', ' ')]);
+  if (known.length + others.length === 0) return null;
+  return (
+    <dl className="card-text">
+      {[...known, ...others].map(([key, label]) => (
+        <div key={key}>
+          <dt>{label}</dt>
+          <dd>{body[key]}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 // The same version through the Hugging Face door (src/server/hf.zig):

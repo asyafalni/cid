@@ -12,6 +12,8 @@ export type DatasetSummary = {
   /** Times a clone, pull or checkout fetched a version over the last 30 days. */
   reads_30d: number;
   /** The newest release's notes, cut short; null when none, or restricted. */
+  /** What it is for: the card's purpose, cut short; null when none is written or the dataset is restricted. */
+  about: string | null;
   notes: string | null;
   /** Main's newest commit messages (first lines, cut short), newest first. */
   messages: string[];
@@ -169,6 +171,11 @@ export type Pin = { branch?: string; release?: string; commit?: string };
 /** A commit's id as the Hugging Face door spells it: 40 hex digits. */
 export function commitAlias(id: string): string {
   return `${id.replaceAll('-', '')}00000000`;
+}
+
+/** A dataset's card: what its owners wrote of it, as fields of text. */
+export function getCard(name: string): Promise<{ card: Record<string, string> | null }> {
+  return request(`/v0/datasets/${name}/-/card`);
 }
 
 /** Every dataset the caller may read, lean: no thumbnail links, which are
