@@ -16,11 +16,11 @@ same change.
 ## 0. Where the work stands
 
 Everything is on `main`; no branch or pull request is open (rechecked 2026-11-28).
-What is left that the code alone can settle is U17 (search as the front door, asked
-for 2026-11-28; Tier U) and item 11's local disk (below); the rest
+What is left that the code alone can settle is item 11's local disk (below); the rest
 waits on the owner (U11, the first release, the GitHub live check, card editing and
 item 11's run on the office staging server), on the annotation platform (the Validator's report
-format, its embedder, an item's source) or on a parked decision (U10).
+format, its embedder, an item's source) or on a parked decision (U10; a file found by
+its path across datasets, U17's last part, parked 2026-11-28).
 
 - **Done:** all of Tier A; Tier B except the rest of B6; the Hugging Face door (C1),
   models (C2) and lineage (C3); the first half of U1. The toolchain is Zig 0.17.1
@@ -454,7 +454,7 @@ today is the hub's own ground: finding one thing among many, and saying how to u
   the screens are photographed again in both themes (as U1), and axe still passes.
   About two days: the drawing is the work.
 
-- **U17. Search, the front door.** *Asked for by the owner 2026-11-28: once a server
+- ~~**U17. Search, the front door.**~~ (built 2026-11-28, but for 7, parked.) *Asked for by the owner 2026-11-28: once a server
   holds hundreds of datasets and models, search is how anyone gets anywhere, and
   Hugging Face's is good.* What Hugging Face does well: a box on every page that
   answers as you type, results grouped by kind, Enter for the full list, and a
@@ -485,10 +485,19 @@ today is the hub's own ground: finding one thing among many, and saying how to u
   6. **What is inside, not only names**: classes and file types (now), release
      names and their notes, the newest commit messages. The card's own text waits
      on card editing (parked).
-  7. **A file by its path, across every dataset** ("where is `calib-0042.wav`?"):
-     the one part that needs the server, since paths live in each version's browse
-     index. Its own design first: which versions (heads only), how many datasets a
-     query may open, and the budget. Not in the first slice.
+  7. **A file by its path, across every dataset** ("where is `calib-0042.wav`?").
+     *Parked by the owner 2026-11-28, with its design:* paths live in each
+     version's browse index, and a server keeps only its 32 most recent indexes on
+     disk, so asking a thousand datasets that way is a thousand fetches a query.
+     What would be fast is a table of each dataset's `main` head, a row a file,
+     with a trigram index on the path, filled by the worker that already prepares
+     a head: about 100 bytes a file (100 MB for a million), rewritten as `main`
+     moves, and data kept only for search, against "cheap, no extra database".
+     Its limits if built: `main`'s head only, never a restricted dataset (its
+     paths are content), three letters at least. A smaller form needs no storage:
+     paths searched only in starred and recently viewed datasets, from the indexes
+     already on disk. Reopen when someone asks where a file is; inside one
+     dataset, Browse searches paths today.
   8. **Budgets**: results repaint within 50 ms of a keystroke with 1,000 datasets
      loaded, and the listing they come from answers in under 500 ms at that size
      (measured, with a seeded server; today's listing signs four thumbnails a
@@ -519,8 +528,8 @@ today is the hub's own ground: finding one thing among many, and saying how to u
   5 ms). The MCP door's listing is the lean one too. Release notes and commit
   messages (6) followed the same day: the newest release's notes and main's three
   newest messages, cut short, searched behind names, classes and owners, the
-  reason quoting the words found; never a restricted dataset's. Left: the design
-  for 7 (a file by its path across datasets).
+  reason quoting the words found; never a restricted dataset's. That closes U17 but for 7,
+  which is parked (above).
 
 Looked at and not taken: discussions and pull requests on a dataset (the paired git
 repository's host has them); collections and likes (stars and groups cover it until
