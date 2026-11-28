@@ -7,6 +7,7 @@ import { Thumb } from '../Thumb';
 import { Airship } from '../Airship';
 import { HomeSkeleton } from '../Skeleton';
 import { recentDatasets } from '../recent';
+import { useSearchable } from '../searchable';
 import { HomeSidebar } from '../HomeSidebar';
 import { facetKeys, facetTitle, matching, valueLabel, type HomeSearch } from '../homeFilter';
 import { typingIn } from '../keys';
@@ -26,6 +27,10 @@ export function Home() {
   const search = useSearch({ strict: false }) as HomeSearch;
   const navigate = useNavigate();
   const query = useQuery({ queryKey: ['datasets'], queryFn: listDatasets });
+  // The words search reads come once the search box is used, or at once
+  // when the page opens with a search in its address.
+  const [searching, setSearching] = useState(false);
+  const searchable = useSearchable(searching || Boolean(search.q));
   const me = useQuery({ queryKey: ['me'], queryFn: getMe });
   const person = me.data?.via !== undefined && me.data.via !== 'token';
   const client = useQueryClient();
@@ -113,7 +118,7 @@ export function Home() {
   // Everything below is worked out before the early answers (loading, an
   // error, no datasets), because the cards' thumbnails are asked for by a
   // hook, and a hook runs on every draw.
-  const datasets = query.data?.datasets ?? [];
+  const datasets = searchable.words ? searchable.datasets : (query.data?.datasets ?? []);
   // With words in the search, the best match comes first unless a sort is
   // asked for, and each card says what matched (search.ts).
   // Asked of the whole listing, then narrowed: what counts as a typo must
@@ -129,7 +134,8 @@ export function Home() {
   // The thumbnails of the cards drawn, a page of names a request: the
   // listing carries none (they were most of its bytes at a thousand
   // datasets). Links live fifteen minutes; asked again before that.
-  const withPictures = shown.filter((d) => d.pictures > 0).map((d) => d.name);
+  // Every drawn card is asked for: its purpose comes with its pictures.
+  const withPictures = shown.map((d) => d.name);
   const pages: string[][] = [];
   for (let i = 0; i < withPictures.length; i += cards_a_page) pages.push(withPictures.slice(i, i + cards_a_page));
   const mosaics = useQueries({
@@ -140,9 +146,16 @@ export function Home() {
     })),
   });
   const thumbs = new Map<string, DatasetSummary['mosaic']>();
+  // A drawn card's purpose comes with its pictures (the listing has none).
+  const abouts = new Map<string, string>();
   mosaics.forEach((m, i) => {
     // An answer that could not be had draws the card without pictures.
-    if (m.data) for (const name of pages[i]) thumbs.set(name, m.data.get(name) ?? []);
+    if (m.data)
+      for (const name of pages[i]) {
+        const got = m.data.get(name);
+        thumbs.set(name, got?.mosaic ?? []);
+        if (got?.about) abouts.set(name, got.about);
+      }
     else if (m.isError) for (const name of pages[i]) thumbs.set(name, []);
   });
   const why = (d: DatasetSummary) => {
@@ -206,6 +219,7 @@ export function Home() {
           <input
             type="search"
             className="home-search"
+            onFocus={() => setSearching(true)}
             placeholder="Search datasets"
             aria-label="Search datasets"
             ref={searchRef}
@@ -329,7 +343,7 @@ export function Home() {
                       {d.owners.length > 0 && <span className="quiet"> · owned by {d.owners.join(', ')}</span>}
                       {why(d)}
                     </p>
-                    {d.about && <p className="ds-card-about">{d.about}</p>}
+                    {(d.about ?? abouts.get(d.name)) && <p className="ds-card-about">{d.about ?? abouts.get(d.name)}</p>}
                     <p className="ds-card-facts data">
                       <Facts d={d} />
                     </p>

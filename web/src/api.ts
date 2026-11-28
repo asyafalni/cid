@@ -178,16 +178,28 @@ export function getCard(name: string): Promise<{ card: Record<string, string> | 
   return request(`/v0/datasets/${name}/-/card`);
 }
 
-/** Every dataset the caller may read, lean: no thumbnail links, which are
- * most of a listing's bytes (`pictures` says how many a card has). */
+/** Every dataset the caller may read, bare: no thumbnail links and none of
+ * the words search reads, which together were most of a listing's bytes
+ * (`pictures` says how many thumbnails a card has). */
 export function listDatasets(): Promise<{ datasets: DatasetSummary[] }> {
-  return request('/v0/datasets?mosaic=0');
+  return request('/v0/datasets?mosaic=0&words=0');
 }
 
-/** The cards' thumbnails for these datasets (120 names at most), by name. */
-export async function getMosaics(names: string[]): Promise<Map<string, DatasetSummary['mosaic']>> {
-  const got = await post<{ datasets: { name: string; mosaic: DatasetSummary['mosaic'] }[] }>('/v0/mosaics', { names });
-  return new Map(got.datasets.map((d) => [d.name, d.mosaic]));
+/** The words search reads, every dataset's, by name: fetched once, when a
+ * search box is first used. */
+export type SearchWords = Pick<DatasetSummary, 'name' | 'about' | 'notes' | 'messages'>;
+
+export function getSearchWords(): Promise<{ datasets: SearchWords[] }> {
+  return request('/v0/datasets?words=only');
+}
+
+/** What a drawn card needs beyond the listing: its thumbnails and its
+ * purpose, for these datasets (120 names at most), by name. */
+export type CardExtras = { mosaic: DatasetSummary['mosaic']; about: string | null };
+
+export async function getMosaics(names: string[]): Promise<Map<string, CardExtras>> {
+  const got = await post<{ datasets: { name: string; mosaic: DatasetSummary['mosaic']; about: string | null }[] }>('/v0/mosaics', { names });
+  return new Map(got.datasets.map((d) => [d.name, { mosaic: d.mosaic, about: d.about }]));
 }
 
 export type StateItem = {

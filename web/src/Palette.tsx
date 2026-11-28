@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { getBrowse, getOverview, listDatasets } from './api';
+import { getBrowse, getOverview } from './api';
+import { useSearchable } from './searchable';
 import { commandFor, viewStateOf } from './command';
 import { search } from './search';
 
@@ -46,7 +47,8 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
   // items come from it.
   const name = location.pathname.startsWith('/d/') ? decodeURIComponent(location.pathname.slice(3)) : null;
   const here = location.search as Record<string, string | undefined>;
-  const datasets = useQuery({ queryKey: ['datasets'], queryFn: listDatasets });
+  // Opening the palette is using search: the words come with it.
+  const datasets = useSearchable(true);
   const overview = useQuery({
     queryKey: ['overview', name, here.release ?? null, here.commit ?? null, here.branch ?? null],
     queryFn: () => getOverview(name!, here.release, here.commit, here.branch),
@@ -107,7 +109,7 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
   }
   // Datasets and models through the one engine (search.ts): ranked, a
   // typo forgiven, found by a class or an owner as well as by name.
-  for (const h of search(datasets.data?.datasets ?? [], q).slice(0, 8)) {
+  for (const h of search(datasets.datasets, q).slice(0, 8)) {
     const d = h.dataset;
     results.push({
       key: `d:${d.name}`,

@@ -361,6 +361,12 @@ data or over a picture (3.4).
     commit messages (first lines, 100 characters each), the reason quoting a few
     words either side ("v1.1 notes: “…the person box was redrawn…”"). Never a
     restricted dataset's: its words are content (invariant 11).
+  - The listing a page loads is bare: no thumbnail links (the cards drawn get
+    theirs, and their purpose, a page of names a request) and none of the words
+    search reads, which a search box fetches once, when first used; until they
+    come, search finds by name, class, type and owner. The server gzips its own
+    JSON. At 1,001 datasets a page load is about 51 KB over the wire, the first
+    search adds about 221 KB once (estimates with varied text; 2026-11-28).
   - Not yet: a file by its path across datasets.
 - **The sidebar** (roadmap U12, built 2026-11-27), left of the cards, in place of a
   row of dropdowns. Top to bottom: **Starred** and **Recently viewed** as links

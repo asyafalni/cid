@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { kindLabel, listDatasets, type DatasetSummary } from './api';
+import { kindLabel, type DatasetSummary } from './api';
 import { humanBytes } from './format';
 import { Icon } from './icons';
 import { typingIn } from './keys';
 import { recentDatasets } from './recent';
+import { useSearchable } from './searchable';
 import { filterWords, offers, pieces, search, type Hit, type Mark, type Offer } from './search';
 
 /** A text with the stretches a search matched marked (`<mark>`). */
@@ -37,8 +37,8 @@ export function SearchBox() {
   // The listing, asked for when the box is first used on a page that had
   // not loaded it; the home page and the palette share the same answer.
   const [wanted, setWanted] = useState(false);
-  const datasets = useQuery({ queryKey: ['datasets'], queryFn: listDatasets, enabled: wanted });
-  const all = datasets.data?.datasets ?? [];
+  const datasets = useSearchable(wanted);
+  const all = datasets.datasets;
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -225,7 +225,7 @@ export function SearchBox() {
           ))}
           {asking && (
             <p className="search-foot quiet" aria-live="polite">
-              {datasets.isPending
+              {datasets.pending
                 ? 'Looking…'
                 : total === 0
                   ? `Nothing matches. Search looks at names, classes, file types, owners and releases; narrow with ${Object.keys(filterWords)

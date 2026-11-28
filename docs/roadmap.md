@@ -540,6 +540,19 @@ today is the hub's own ground: finding one thing among many, and saying how to u
   server without a proxy, or a slow link, finds the first search slow, the first
   thing to cut is the messages (two of 80 characters instead of three of 100),
   then the notes to 160.
+  Lightened the same day, with the owner's go-ahead, without cutting a word:
+  - cid gzips its own JSON answers when the client takes gzip (`serve.zig`,
+    the dashboard's routes and the MCP door; never the store's bytes, never a
+    small answer), so a server with no proxy sends them compressed too;
+  - the listing a page loads is bare (`GET /v0/datasets?mosaic=0&words=0`: no
+    links, no words); a search box fetches the words once, when it is first used
+    (`?words=only`), and a drawn card gets its purpose with its thumbnails
+    (`POST /v0/mosaics`). The MCP door's listing keeps its words.
+  Measured at 1,001 datasets (0.04 to 0.06 s each), and estimated over the wire
+  with varied English in the words (the bench's identical text compresses to
+  nothing, so its gzipped sizes are not quoted): a page load was 912 KB plain and
+  is about 51 KB; the first search adds about 221 KB, once; a page looked at and
+  never searched loads no words at all.
 
 Looked at and not taken: discussions and pull requests on a dataset (the paired git
 repository's host has them); collections and likes (stars and groups cover it until

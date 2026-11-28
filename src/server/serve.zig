@@ -204,7 +204,84 @@ fn dispatch(deps: *api.Deps, s: signin.Session, c: *nilo.Ctx) !void {
     else
         null;
     const response = api.handleAs(arena, deps, c, @tagName(c.method), target, .{ .header = auth, .account = account }, body);
-    try c.send(@backingInt(response.status), "application/json", response.body);
+    try sendJson(c, @backingInt(response.status), response.body);
+}
+
+/// Answers smaller than this go as they are: a gzip header and its
+/// trailer would cost more than they save.
+const gzip_from = 1024;
+
+/// Sends JSON the server built, gzipped when the client says it takes
+/// gzip and the answer is large enough to gain. Only the server's own
+/// JSON: item bytes never pass here (they go from the store, through a
+/// presigned URL, hash-checked as they stream, and are never encoded). A
+/// proxy that compresses (deploy/proxy/) sees the Content-Encoding and
+/// leaves the answer alone; with no Accept-Encoding it goes plain.
+/// The listing of a thousand datasets is 912 KB plain.
+fn sendJson(c: *nilo.Ctx, status: u16, body: []const u8) !void {
+    const accepts = if (c.header("accept-encoding")) |h| takesGzip(h.view()) else false;
+    if (!accepts or body.len < gzip_from) return c.send(status, "application/json", body);
+    const packed_body = gzip(c.arena(), body) catch return c.send(status, "application/json", body);
+    c.setStaticHeader("Content-Encoding", "gzip") catch return c.send(status, "application/json", body);
+    c.setStaticHeader("Vary", "Accept-Encoding") catch {};
+    try c.send(status, "application/json", packed_body);
+}
+
+/// Whether an Accept-Encoding header lists gzip (not refused with q=0).
+fn takesGzip(header: []const u8) bool {
+    var it = std.mem.splitScalar(u8, header, ',');
+    while (it.next()) |raw| {
+        const part = std.mem.trim(u8, raw, " \t");
+        const name_end = std.mem.indexOfScalar(u8, part, ';') orelse part.len;
+        const name = std.mem.trim(u8, part[0..name_end], " \t");
+        if (!std.ascii.eqlIgnoreCase(name, "gzip") and !std.mem.eql(u8, name, "*")) continue;
+        const params = part[name_end..];
+        // `gzip;q=0` refuses it; any other weight takes it.
+        if (std.mem.indexOf(u8, params, "q=0")) |at| {
+            const rest = params[at + 3 ..];
+            if (rest.len == 0 or rest[0] != '.' or std.mem.trimEnd(u8, rest[1..], "0 \t").len == 0) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+/// A body gzipped into the request's arena, at the fastest level: on a
+/// listing this is about a fifth of the size for a few milliseconds.
+fn gzip(arena: std.mem.Allocator, body: []const u8) ![]const u8 {
+    var out: std.Io.Writer.Allocating = try .initCapacity(arena, body.len / 4 + 64);
+    const window = try arena.alloc(u8, std.compress.flate.max_window_len);
+    var gz = try std.compress.flate.Compress.init(&out.writer, window, .gzip, .level_1);
+    try gz.writer.writeAll(body);
+    try gz.finish();
+    return out.written();
+}
+
+test "gzip is taken when listed, refused at q=0" {
+    try std.testing.expect(takesGzip("gzip, deflate, br, zstd"));
+    try std.testing.expect(takesGzip("br;q=1.0, gzip;q=0.8"));
+    try std.testing.expect(takesGzip("*"));
+    try std.testing.expect(!takesGzip("identity"));
+    try std.testing.expect(!takesGzip("gzip;q=0"));
+    try std.testing.expect(!takesGzip("gzip;q=0.000"));
+    try std.testing.expect(takesGzip("gzip;q=0.5"));
+    try std.testing.expect(!takesGzip(""));
+}
+
+test "a gzipped body reads back as itself" {
+    const repeat = @import("../util/repeat.zig").repeat;
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const entry = "{\"name\":\"org/datasets/a\",\"kind\":\"files\"},";
+    const body = "{\"datasets\":[" ++ repeat(entry, 200) ++ "{}]}";
+    const packed_body = try gzip(arena, body);
+    try std.testing.expect(packed_body.len < body.len / 4);
+    var in: std.Io.Reader = .fixed(packed_body);
+    var window: [std.compress.flate.max_window_len]u8 = undefined;
+    var dec: std.compress.flate.Decompress = .init(&in, .gzip, &window);
+    const back = try dec.reader.allocRemaining(arena, .unlimited);
+    try std.testing.expectEqualStrings(body, back);
 }
 
 /// The Hugging Face door: the same target, token and body as `dispatch`
@@ -244,7 +321,7 @@ fn mcpDispatch(deps: *api.Deps, c: *nilo.Ctx) !void {
         std.log.warn("mcp: {t}", .{err});
         return c.send(500, "application/json", "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32603,\"message\":\"the server could not answer; call again\"}}");
     };
-    try c.send(@backingInt(answer.status), "application/json", answer.body);
+    try sendJson(c, @backingInt(answer.status), answer.body);
 }
 
 fn mcpNoStream(c: *nilo.Ctx) !void {

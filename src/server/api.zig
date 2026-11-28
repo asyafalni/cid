@@ -245,8 +245,14 @@ fn handleInner(
     // are most of its bytes; the home page asks for those of the cards it
     // draws, below), and the cards' thumbnails for a page of names.
     const lean = eql(target, "/v0/datasets?mosaic=0");
+    // The dashboard's listing: lean, and without the words search reads
+    // (a card's purpose, release notes, commit messages), which are most
+    // of what is left; a search box asks for those when it is first used
+    // (`?words=only`), and the cards drawn get theirs with their pictures.
+    const bare = eql(target, "/v0/datasets?mosaic=0&words=0");
+    const words_only = eql(target, "/v0/datasets?words=only");
     const mosaics = eql(method, "POST") and eql(target, "/v0/mosaics");
-    if ((eql(method, "GET") and (eql(target, "/v0/datasets") or lean)) or mosaics) {
+    if ((eql(method, "GET") and (eql(target, "/v0/datasets") or lean or bare or words_only)) or mosaics) {
         var only: []const []const u8 = &.{};
         if (mosaics) {
             const req = parseBody(struct { names: []const []const u8 }, arena, body) orelse return error.BadRequest;
@@ -255,8 +261,9 @@ fn handleInner(
         }
         // Listing crosses datasets, so a per-dataset token cannot do it:
         // the static token only, until OAuth brings account-level views.
-        if (tokenOk(deps.token, auth_header)) return listDatasets(arena, deps, scope, null, .{ .links = !lean, .only = only });
-        if (caller.account) |account| return listDatasets(arena, deps, scope, account, .{ .links = !lean, .only = only });
+        const opts: Listing = .{ .links = !(lean or bare or words_only), .words = !bare, .words_only = words_only, .only = only };
+        if (tokenOk(deps.token, auth_header)) return listDatasets(arena, deps, scope, null, opts);
+        if (caller.account) |account| return listDatasets(arena, deps, scope, account, opts);
         return errorResponse(arena, .unauthorized, "listing needs you signed in", try std.fmt.allocPrint(arena, "Run the sign-in again: {s} on the dashboard, or the server token.", .{signInWords(deps)}));
     }
 
@@ -600,6 +607,10 @@ const Listing = struct {
     links: bool = true,
     /// Only these datasets (of those the caller may read); empty for all.
     only: []const []const u8 = &.{},
+    /// Carry the words search reads (`about`, `notes`, `messages`).
+    words: bool = true,
+    /// Those words alone, by name: what a search box fetches once.
+    words_only: bool = false,
 };
 
 /// How much of a release's notes and of each commit message the listing
@@ -643,12 +654,12 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         // What the dataset is for, in its owners' words: the card's purpose
         // (or its description), cut short. A dataset's title and this are
         // what search reads of it; never its files.
-        "  CASE WHEN d.restricted THEN NULL ELSE (SELECT left(coalesce(nullif(k.body->>'purpose', ''), nullif(k.body->>'description', '')), " ++ listing_notes ++ ") " ++
+        "  CASE WHEN d.restricted OR NOT $3 THEN NULL ELSE (SELECT left(coalesce(nullif(k.body->>'purpose', ''), nullif(k.body->>'description', '')), " ++ listing_notes ++ ") " ++
         "   FROM dataset_cards k WHERE k.dataset_id = d.dataset_id) END AS about, " ++
-        "  CASE WHEN d.restricted THEN NULL ELSE (SELECT left(r.notes, " ++ listing_notes ++ ") FROM refs r " ++
+        "  CASE WHEN d.restricted OR NOT $3 THEN NULL ELSE (SELECT left(r.notes, " ++ listing_notes ++ ") FROM refs r " ++
         "   WHERE r.dataset_id = d.dataset_id AND r.kind = 'release' AND r.notes IS NOT NULL " ++
         "   ORDER BY r.commit_id DESC LIMIT 1) END AS notes, " ++
-        "  CASE WHEN d.restricted THEN NULL ELSE (SELECT string_agg(left(split_part(m.message, E'\n', 1), " ++ listing_message ++ "), E'\n' ORDER BY m.commit_id DESC) " ++
+        "  CASE WHEN d.restricted OR NOT $3 THEN NULL ELSE (SELECT string_agg(left(split_part(m.message, E'\n', 1), " ++ listing_message ++ "), E'\n' ORDER BY m.commit_id DESC) " ++
         "   FROM (SELECT x.commit_id, x.message FROM commits x WHERE x.dataset_id = d.dataset_id AND x.branch = 'main' " ++
         "   ORDER BY x.commit_id DESC LIMIT " ++ listing_messages ++ ") m) END AS messages, " ++
         "  (SELECT to_char(max(c.recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') " ++
@@ -664,7 +675,15 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         // token (NULL here) sees every one.
         "WHERE ($1::text IS NULL OR EXISTS (SELECT 1 FROM access a WHERE a.dataset_id = d.dataset_id AND a.account_id = $1)) " ++
         "AND (cardinality($2::text[]) = 0 OR d.name = ANY($2::text[])) " ++
-        "ORDER BY d.name", .{ account, opts.only }) catch return error.Db;
+        "ORDER BY d.name", .{ account, opts.only, opts.words }) catch return error.Db;
+
+    // The words alone, by name: nothing else to read or sign.
+    if (opts.words_only) {
+        const Words = struct { name: []const u8, about: ?[]const u8, notes: ?[]const u8, messages: []const []const u8 };
+        const words = try arena.alloc(Words, rows.len);
+        for (words, rows) |*w, row| w.* = .{ .name = row.name, .about = row.about, .notes = row.notes, .messages = try splitLines(arena, row.messages orelse "") };
+        return json(arena, .ok, .{ .datasets = words });
+    }
 
     const Thumb = struct { hash: []const u8, url: []const u8 };
     const Type = struct { ext: []const u8, count: u64 };

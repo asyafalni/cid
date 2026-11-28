@@ -1077,6 +1077,35 @@ test('home: a card per dataset, the same as rows in List, and search reaches cla
   await expect(page.getByRole('link', { name: 'e2e/datasets/boxes', exact: true })).toHaveCount(0);
 });
 
+test('the listing a page loads is bare and gzipped; search fetches its words once, when first used', async ({ page }) => {
+  await signIn(page);
+  const asked: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/v0/datasets?')) asked.push(new URL(r.url()).search);
+  });
+  // The home page loads the listing; a dataset's page loads none until its
+  // search box is used.
+  const bare = page.waitForResponse((r) => r.url().endsWith('/v0/datasets?mosaic=0&words=0'));
+  await page.goto('/');
+  const listing = await bare;
+  // The server compresses its own JSON for a browser that takes gzip.
+  expect(listing.headers()['content-encoding']).toBe('gzip');
+  const body = (await listing.json()) as { datasets: { about: string | null; notes: string | null; messages: string[] }[] };
+  expect(body.datasets.every((d) => d.about === null && d.notes === null && d.messages.length === 0)).toBe(true);
+  // Looked at, never searched: no words were fetched.
+  await expect(page.locator('.ds-card').first()).toBeVisible();
+  await page.goto('/d/e2e/datasets/demo');
+  await expect(page.getByRole('region', { name: 'Use this dataset' })).toBeVisible();
+  expect(asked).not.toContain('?words=only');
+  // The box used: they come, once.
+  const words = page.waitForResponse((r) => r.url().endsWith('/v0/datasets?words=only'));
+  await page.getByRole('combobox', { name: 'Search datasets' }).click();
+  await words;
+  await page.getByRole('combobox', { name: 'Search datasets' }).fill('redrawn');
+  await expect(page.getByRole('listbox', { name: 'Search results' }).getByRole('option', { name: /e2e\/datasets\/boxes/ })).toBeVisible();
+  expect(asked.filter((q) => q === '?words=only')).toHaveLength(1);
+});
+
 test('search answers as you type on every page: ranked, a typo forgiven, and it says why', async ({ page }) => {
   await signIn(page);
   await page.goto('/d/e2e/datasets/demo');
