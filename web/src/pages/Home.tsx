@@ -11,7 +11,7 @@ import { useSearchable } from '../searchable';
 import { HomeSidebar } from '../HomeSidebar';
 import { facetKeys, facetTitle, matching, valueLabel, type HomeSearch } from '../homeFilter';
 import { typingIn } from '../keys';
-import { Marked } from '../SearchBox';
+import { Marked } from '../SearchDialog';
 import { lift, search as findAll } from '../search';
 import { Icon } from '../icons';
 import { TypeIcon } from '../TypeTile';

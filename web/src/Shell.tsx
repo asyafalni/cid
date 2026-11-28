@@ -3,9 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useRouterState } from '@tanstack/react-router';
 import { clearToken, getMe } from './api';
 import { applyTheme, storedTheme, type Theme } from './theme';
-import { Palette } from './Palette';
 import { AirshipMark } from './Airship';
-import { SearchBox } from './SearchBox';
+import { Search } from './SearchDialog';
 
 // The shell: a top bar (wordmark, search, theme, account), the deck, and
 // a footer carrying the tagline. The sign-in page gets the whole viewport
@@ -22,8 +21,10 @@ export function Shell() {
           <AirshipMark className="wordmark-logo" />
           cid
         </Link>
-        {/* The home has its own, larger search. */}
-        {path !== '/' && <SearchBox />}
+        {/* The way into search, on every page but the home (which has its
+            own, larger search that filters its cards); the dialog itself
+            opens anywhere with Ctrl K. */}
+        <Search />
         <div className="topbar-end">
           <ThemeSwitch />
           {me.data && (
@@ -58,7 +59,6 @@ export function Shell() {
       <main className="deck">
         <Outlet />
       </main>
-      <Palette />
       <footer className="footer">cid · Controlled Iterative Datasets</footer>
     </div>
   );

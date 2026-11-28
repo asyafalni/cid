@@ -163,14 +163,13 @@ the tagline in its three places, and the reduced-motion switch. Items marked
   compare as `cid diff A B`, an open folder as `ls`. What has no command says so (the
   path search, the activity log). It teaches the CLI and makes the dashboard
   scriptable.
-- **Command palette** (built; `⌘K` / `Ctrl-K` anywhere): jump by typing to a dataset
-  or model, and on a dataset page to one of its releases, its tabs (at the version on
-  screen) or an item by path (opened in Browse); and to the home, SSH keys and Tokens
-  pages. Arrows move, Enter goes, Escape closes; an accessible combobox in a dialog.
-  And actions beside places, on a dataset page: pin the page to the version on screen
-  (when it follows the newest), compare the release on screen with the one before it,
-  copy the command for the view (the one "Show command" shows) or a link to it; a copy
-  says so for a moment before the palette closes.
+- **Search dialog** (`/` or `Ctrl K` anywhere; the palette and the top bar's list
+  were merged into it on 2026-11-28): datasets, models and groups by typing, and
+  on a dataset page its releases, tabs (at the version on screen) and items by
+  path, and actions beside places: pin the page to the version on screen (when it
+  follows the newest), compare the release on screen with the one before it, copy
+  the command for the view or a link to it; a copy says so for a moment before the
+  dialog closes. Section 4.1, "Search", has the whole of it.
 - **Ship's log.** The Activity page reads like telemetry: monospace timestamps, one
   event per line, narrowed by action or person.
 - **Two small easter eggs, no more:** `cid --version` prints a small original ASCII
@@ -304,9 +303,9 @@ data or over a picture (3.4).
   overview and the dataset repository read the same statistics. A restricted
   dataset shows type tiles, never a clear thumbnail.
 - **Search, the front door** (roadmap U17; the first part built 2026-11-28). One
-  engine (`web/src/search.ts`) behind three doors: the top bar's box on every
-  page, the home page's own, and the `Ctrl K` palette, so a thing found in one is
-  found in all, in the same order. It works on the listing the browser holds: no
+  engine (`web/src/search.ts`) behind two doors: the search dialog on every page
+  and the home page's own box, so a thing found in one is found in the other, in
+  the same order. It works on the listing the browser holds: no
   request per keystroke.
   - Words in any order, every one found somewhere: in the name, a class, an
     owner, a file type, the newest release. A name's start beats its middle, the
@@ -315,14 +314,24 @@ data or over a picture (3.4).
     a name (words of four letters or more).
   - It says why: the matched part of the name is marked, and a match elsewhere is
     named ("class person", "owner Olu", "3 .wav files").
-  - The top bar's box answers under itself as you type: datasets, then models,
-    eight at most, each with its kind, size and newest release; arrows and Enter go
-    to one, Enter alone opens the home page with the words as its search, where
-    the order is "best match" unless a sort is chosen. Empty, it offers starred
-    and recently viewed. `/` reaches it (the home page's own box there).
+  - **One search dialog** (2026-11-28, after Hugging Face's): the top bar's
+    search (an icon on a phone), `/` and `Ctrl K` open it over any page; the home
+    page keeps its own large box, which filters the cards in place. A modal
+    dialog: the page behind is inert, Escape closes it and focus goes back to
+    what opened it. Its head is the field; empty, quick actions follow (copy the
+    command or the link of the page on screen, all datasets, SSH keys, tokens),
+    then the actions on the page on screen, starred and recently viewed, and the
+    pages. With words: on a dataset's page what is in it first (its releases,
+    tabs and items by path), then the actions, datasets and models (eight at
+    most, each with its kind's icon, the matched part marked, why it matched,
+    size and newest release, and a mouse's copy mark for its clone command),
+    groups (the folders of the paths) and pages. The first row is chosen; the
+    arrows move, Enter opens, and the foot opens every result on the home page,
+    where the order is "best match" unless a sort is chosen. On a phone it takes
+    the whole screen.
   - **Filter words**, in any of the three: `kind:model`, `type:.wav`,
     `class:person`, `owner:olu`, `group:org/speech`, `health:fail`,
-    `is:restricted`, `has:release`, `no:release`. The top bar's box offers them
+    `is:restricted`, `has:release`, `no:release`. The dialog offers them
     as they are typed (`ki` offers `kind:`; `kind:` offers its values, each with
     how many datasets it would leave), and taking one keeps the box open. On the
     home page a filter word the sidebar has a control for becomes that filter,

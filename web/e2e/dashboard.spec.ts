@@ -916,11 +916,11 @@ test('"Show command" gives the cid command for the view on screen, and it does t
 
 test('Ctrl-K jumps to a dataset, a release, a tab or an item by typing', async ({ page }) => {
   await signIn(page);
-  const palette = page.getByRole('dialog', { name: 'Jump to' });
+  const palette = page.getByRole('dialog', { name: 'Search' });
   const field = palette.getByRole('combobox');
   await page.keyboard.press('Control+k');
   await expect(palette).toBeVisible();
-  const axe = await new AxeBuilder({ page }).include('.palette').analyze();
+  const axe = await new AxeBuilder({ page }).include('.search-dialog').analyze();
   expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
   // A dataset by part of its name.
   await field.fill('boxes');
@@ -954,6 +954,37 @@ test('Ctrl-K jumps to a dataset, a release, a tab or an item by typing', async (
   await page.keyboard.press('Control+k');
   await field.press('Escape');
   await expect(palette).toHaveCount(0);
+});
+
+test('search is one dialog: its quick actions, the way in on a phone, focus kept inside and given back', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/d/e2e/datasets/boxes');
+  const opener = page.getByRole('button', { name: 'Search datasets and models' });
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Search' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('combobox', { name: 'Search datasets' })).toBeFocused();
+  // Empty, it offers quick actions and the way back.
+  await expect(dialog.getByRole('group', { name: 'Quick actions' }).getByRole('button', { name: 'SSH keys' })).toBeVisible();
+  // Tab stays inside the dialog: the page behind it is inert.
+  for (let i = 0; i < 12; i++) await page.keyboard.press('Tab');
+  expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  // Escape closes it and gives focus back to what opened it.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  // A quick action goes where it says.
+  await opener.click();
+  await dialog.getByRole('button', { name: 'Tokens' }).click();
+  await expect(page).toHaveURL(/\/tokens$/);
+  // On a phone the way in is still there, as an icon, and the dialog
+  // takes the whole screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/d/e2e/datasets/boxes');
+  await expect(opener).toBeVisible();
+  await opener.click();
+  const box = await dialog.boundingBox();
+  expect(box!.width).toBeGreaterThanOrEqual(388);
 });
 
 test('a dataset with one version offers nothing to compare', async ({ page }) => {
@@ -1017,7 +1048,7 @@ test('the palette runs actions too: pin the version, compare it with the release
   await signIn(page);
   await page.goto('/d/e2e/datasets/boxes');
   await page.waitForLoadState('networkidle');
-  const palette = page.getByRole('dialog', { name: 'Jump to' });
+  const palette = page.getByRole('dialog', { name: 'Search' });
   const field = palette.getByRole('combobox');
   // Unpinned, the page follows the newest release; pinning keeps it there.
   await page.keyboard.press('Control+k');
@@ -1087,8 +1118,12 @@ test('the listing a page loads is bare and gzipped; search fetches its words onc
   // search box is used.
   const bare = page.waitForResponse((r) => r.url().endsWith('/v0/datasets?mosaic=0&words=0'));
   await page.goto('/');
-  const listing = await bare;
-  // The server compresses its own JSON for a browser that takes gzip.
+  await bare;
+  // The server compresses its own JSON for a client that takes gzip, and
+  // the page's listing carries no words.
+  const listing = await page.request.get('/v0/datasets?mosaic=0&words=0', {
+    headers: { authorization: 'Bearer e2e-dashboard-token', 'accept-encoding': 'gzip' },
+  });
   expect(listing.headers()['content-encoding']).toBe('gzip');
   const body = (await listing.json()) as { datasets: { about: string | null; notes: string | null; messages: string[] }[] };
   expect(body.datasets.every((d) => d.about === null && d.notes === null && d.messages.length === 0)).toBe(true);
@@ -1099,7 +1134,7 @@ test('the listing a page loads is bare and gzipped; search fetches its words onc
   expect(asked).not.toContain('?words=only');
   // The box used: they come, once.
   const words = page.waitForResponse((r) => r.url().endsWith('/v0/datasets?words=only'));
-  await page.getByRole('combobox', { name: 'Search datasets' }).click();
+  await page.getByRole('button', { name: 'Search datasets and models' }).click();
   await words;
   await page.getByRole('combobox', { name: 'Search datasets' }).fill('redrawn');
   await expect(page.getByRole('listbox', { name: 'Search results' }).getByRole('option', { name: /e2e\/datasets\/boxes/ })).toBeVisible();
@@ -1120,7 +1155,7 @@ test('search answers as you type on every page: ranked, a typo forgiven, and it 
   // It guesses who is asking: among matches as good as each other, the
   // dataset this person opened last comes first (this page is demo's).
   await box.fill('e2e');
-  await expect(results.getByRole('option').first()).toContainText('e2e/datasets/demo');
+  await expect(results.getByRole('group', { name: 'Datasets' }).getByRole('option').first()).toContainText('e2e/datasets/demo');
 
   // One letter wrong still finds it, the matched part of the name marked.
   await box.fill('boxs');
@@ -1139,18 +1174,22 @@ test('search answers as you type on every page: ranked, a typo forgiven, and it 
 
   // The best match is first: a name that is the word beats one holding it.
   await box.fill('demo');
-  await expect(results.getByRole('option').first()).toContainText('e2e/datasets/demo');
+  await expect(results.getByRole('group', { name: 'Datasets' }).getByRole('option').first()).toContainText('e2e/datasets/demo');
 
-  // Arrows and Enter go to one.
+  // Enter opens the one chosen; the arrows choose.
   await box.fill('boxs');
+  await expect(results.getByRole('option', { name: /e2e\/datasets\/boxes/ })).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(/\/d\/e2e\/datasets\/boxes/);
+  // Focus goes back to what opened the dialog, and the dialog is gone.
+  await expect(page.getByRole('dialog', { name: 'Search' })).toHaveCount(0);
 
-  // Enter alone opens every result on the home page, best match first.
+  // Every result on the home page, best match first, from the dialog's foot.
   await page.keyboard.press('/');
   await page.getByRole('combobox', { name: 'Search datasets' }).fill('person');
-  await page.keyboard.press('Enter');
+  await page.getByRole('dialog', { name: 'Search' }).getByRole('button', { name: /on the home page/ }).click();
   await expect(page).toHaveURL(/\?q=person/);
   await expect(page.getByLabel('Sort datasets').locator('option:checked')).toHaveText('best match');
   const card = page.locator('.ds-card', { has: page.getByRole('link', { name: 'e2e/datasets/boxes', exact: true }) });
@@ -1158,6 +1197,7 @@ test('search answers as you type on every page: ranked, a typo forgiven, and it 
 
   // Nothing found is said, with what search looks at.
   await page.goto('/d/e2e/datasets/demo');
+  await page.getByRole('button', { name: 'Search datasets and models' }).click();
   await page.getByRole('combobox', { name: 'Search datasets' }).fill('zzzzqq');
   await expect(page.getByRole('listbox', { name: 'Search results' })).toContainText('Nothing matches');
 
@@ -1177,7 +1217,7 @@ test('search answers as you type on every page: ranked, a typo forgiven, and it 
   await expect(found.getByRole('option', { name: /e2e\/datasets\/boxes/ })).toContainText('class person');
   // On the home page a filter word becomes the sidebar's filter, with its chip.
   await again.fill('kind:model tiny');
-  await page.keyboard.press('Enter');
+  await page.getByRole('dialog', { name: 'Search' }).getByRole('button', { name: /on the home page/ }).click();
   await expect(page).toHaveURL(/kind=model/);
   await expect(page).toHaveURL(/q=tiny/);
   await expect(page.getByRole('button', { name: 'Remove the filter Kind: model' })).toBeVisible();
@@ -1188,6 +1228,7 @@ test('search answers as you type on every page: ranked, a typo forgiven, and it 
 
   // What people wrote is searched too: a release's notes, quoted...
   await page.goto('/d/e2e/datasets/demo');
+  await page.getByRole('button', { name: 'Search datasets and models' }).click();
   const box2 = page.getByRole('combobox', { name: 'Search datasets' });
   const found2 = page.getByRole('listbox', { name: 'Search results' });
   await box2.fill('redrawn');
@@ -1208,8 +1249,8 @@ test('search answers as you type on every page: ranked, a typo forgiven, and it 
   await page.goto('/d/e2e/datasets/demo');
   await expect(page.getByRole('region', { name: 'Use this dataset' })).toBeVisible();
   await page.keyboard.press('Control+k');
-  await page.getByRole('dialog', { name: 'Jump to' }).getByRole('combobox').fill('boxs');
-  await expect(page.getByRole('dialog', { name: 'Jump to' }).getByRole('option', { name: /e2e\/datasets\/boxes/ })).toBeVisible();
+  await page.getByRole('dialog', { name: 'Search' }).getByRole('combobox').fill('boxs');
+  await expect(page.getByRole('dialog', { name: 'Search' }).getByRole('option', { name: /e2e\/datasets\/boxes/ })).toBeVisible();
 });
 
 test('a dataset is found by what its owners wrote it is for, shown on its card and its page', async ({ page }) => {
@@ -2146,6 +2187,14 @@ for (const scheme of ['light', 'dark'] as const) {
       );
       expect(bad, `${path}: ${bad.map((v) => v.id).join(', ')}`).toEqual([]);
     }
+    // The search dialog, open over a dataset's page, with results in it.
+    await page.goto('/d/e2e/datasets/boxes');
+    await page.getByRole('button', { name: 'Search datasets and models' }).click();
+    await page.getByRole('combobox', { name: 'Search datasets' }).fill('e2e');
+    await expect(page.getByRole('listbox', { name: 'Search results' }).getByRole('option').first()).toBeVisible();
+    const open = await new AxeBuilder({ page }).analyze();
+    const bad = open.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+    expect(bad, `search dialog: ${bad.map((v) => v.id).join(', ')}`).toEqual([]);
   });
 }
 
