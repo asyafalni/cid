@@ -193,6 +193,20 @@ function find(d: DatasetSummary, word: string, loose: boolean): Found | null {
   }
   if (d.kind === word || (word === 'dataset' && d.kind !== 'model')) offer({ score: 15, why: d.kind });
   if (d.latest_release && d.latest_release.toLowerCase().includes(word)) offer({ score: 15, why: `release ${d.latest_release}` });
+  // What people wrote: the newest release's notes, then the newest commit
+  // messages. A word there is a weaker reason than one in the name, and
+  // the reason quotes a little of it.
+  if (d.notes) {
+    const at = d.notes.toLowerCase().indexOf(word);
+    if (at !== -1) offer({ score: 18, why: `${d.latest_release ?? 'release'} notes: “${around(d.notes, at, word.length)}”` });
+  }
+  for (const m of d.messages ?? []) {
+    const at = m.toLowerCase().indexOf(word);
+    if (at !== -1) {
+      offer({ score: 12, why: `commit “${around(m, at, word.length)}”` });
+      break;
+    }
+  }
 
   // One mistyped letter, in a name only, and only for a word long enough
   // that a near miss means something.
@@ -208,6 +222,22 @@ function find(d: DatasetSummary, word: string, loose: boolean): Found | null {
     }
   }
   return best;
+}
+
+/** A few words either side of a match, for a reason to quote. */
+function around(text: string, at: number, length: number): string {
+  const reach = 24;
+  let from = Math.max(0, at - reach);
+  let to = Math.min(text.length, at + length + reach);
+  // To whole words, where the cut falls inside one.
+  if (from > 0) from = text.indexOf(' ', from) + 1 || from;
+  if (to < text.length) {
+    const space = text.lastIndexOf(' ', to);
+    if (space > at + length) to = space;
+  }
+  // On one line: notes may run over several.
+  const said = text.slice(from, to).replace(/\s+/g, ' ').trim();
+  return `${from > 0 ? '…' : ''}${said}${to < text.length ? '…' : ''}`;
 }
 
 /** Overlapping or touching stretches made one, in order. */

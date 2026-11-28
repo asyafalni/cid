@@ -602,6 +602,13 @@ const Listing = struct {
     only: []const []const u8 = &.{},
 };
 
+/// How much of a release's notes and of each commit message the listing
+/// carries, in characters, and how many messages: enough to be searched
+/// for, short enough for a listing of a thousand datasets.
+const listing_notes = "240";
+const listing_message = "100";
+const listing_messages = "3";
+
 fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: ?[]const u8, opts: Listing) HandleError!Response {
     const Row = struct {
         pub const nilo_table = .projection;
@@ -613,6 +620,8 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         starred: bool,
         owners: ?[]const u8,
         latest_release: ?[]const u8,
+        notes: ?[]const u8,
+        messages: ?[]const u8,
         last_push: ?[]const u8,
         reads_30d: i64,
         head: ?[]const u8,
@@ -627,6 +636,15 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         "   WHERE o.dataset_id = d.dataset_id AND o.level = 'maintain') AS owners, " ++
         "  (SELECT r.name FROM refs r WHERE r.dataset_id = d.dataset_id AND r.kind = 'release' " ++
         "   ORDER BY r.commit_id DESC LIMIT 1) AS latest_release, " ++
+        // For search (roadmap U17): the newest release's notes and main's
+        // newest commit messages, each cut short, since the listing goes to
+        // every page. Never a restricted dataset's: its words are content.
+        "  CASE WHEN d.restricted THEN NULL ELSE (SELECT left(r.notes, " ++ listing_notes ++ ") FROM refs r " ++
+        "   WHERE r.dataset_id = d.dataset_id AND r.kind = 'release' AND r.notes IS NOT NULL " ++
+        "   ORDER BY r.commit_id DESC LIMIT 1) END AS notes, " ++
+        "  CASE WHEN d.restricted THEN NULL ELSE (SELECT string_agg(left(split_part(m.message, E'\n', 1), " ++ listing_message ++ "), E'\n' ORDER BY m.commit_id DESC) " ++
+        "   FROM (SELECT x.commit_id, x.message FROM commits x WHERE x.dataset_id = d.dataset_id AND x.branch = 'main' " ++
+        "   ORDER BY x.commit_id DESC LIMIT " ++ listing_messages ++ ") m) END AS messages, " ++
         "  (SELECT to_char(max(c.recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') " ++
         "   FROM commits c WHERE c.dataset_id = d.dataset_id) AS last_push, " ++
         // Clones, pulls and checkouts over the last 30 days (dataset_reads).
@@ -651,6 +669,11 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         restricted: bool,
         default_format: []const u8,
         latest_release: ?[]const u8,
+        /// The newest release's notes, cut short (none for a restricted dataset).
+        notes: ?[]const u8,
+        /// Main's newest commit messages, newest first, each its first line
+        /// cut short (none for a restricted dataset).
+        messages: []const []const u8,
         last_push: ?[]const u8,
         /// Times a clone, pull or checkout fetched a version, last 30 days.
         reads_30d: u64,
@@ -729,6 +752,8 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
             .restricted = row.restricted,
             .default_format = row.default_format,
             .latest_release = row.latest_release,
+            .notes = row.notes,
+            .messages = try splitLines(arena, row.messages orelse ""),
             .last_push = row.last_push,
             .reads_30d = @intCast(@max(row.reads_30d, 0)),
             .items = st.items,

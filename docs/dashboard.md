@@ -338,8 +338,12 @@ data or over a picture (3.4).
     sixths of its bytes): `GET /v0/datasets?mosaic=0` says how many pictures a
     card has, and `POST /v0/mosaics` hands out the links for the cards drawn, a
     page of names a request. A card keeps its pictures' room while they come.
-  - Not yet: release notes and commit messages, and a file by its path across
-    datasets.
+  - What people wrote is searched too, behind the name, a class and an owner:
+    the newest release's notes (its first 240 characters) and main's three newest
+    commit messages (first lines, 100 characters each), the reason quoting a few
+    words either side ("v1.1 notes: “…the person box was redrawn…”"). Never a
+    restricted dataset's: its words are content (invariant 11).
+  - Not yet: a file by its path across datasets.
 - **The sidebar** (roadmap U12, built 2026-11-27), left of the cards, in place of a
   row of dropdowns. Top to bottom: **Starred** and **Recently viewed** as links
   (recently viewed lives in the viewer's browser; a star is a per-person bookmark kept

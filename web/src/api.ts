@@ -11,6 +11,10 @@ export type DatasetSummary = {
   last_push: string | null; // ISO date or null
   /** Times a clone, pull or checkout fetched a version over the last 30 days. */
   reads_30d: number;
+  /** The newest release's notes, cut short; null when none, or restricted. */
+  notes: string | null;
+  /** Main's newest commit messages (first lines, cut short), newest first. */
+  messages: string[];
   /** At the head of main, from the commit's cached stats. */
   items: number;
   bytes: number;

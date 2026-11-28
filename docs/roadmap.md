@@ -516,8 +516,11 @@ today is the hub's own ground: finding one thing among many, and saying how to u
   2026-11-28 the dashboard asks for a lean listing (`GET /v0/datasets?mosaic=0`:
   no links, 369 KB at 1,001 datasets, 0.04 s) and for the thumbnails of the cards
   it draws, a page of names a request (`POST /v0/mosaics`: 60 cards, 132 KB,
-  5 ms). The MCP door's listing is the lean one too. Next, in order: release
-  notes and messages in the listing (6); the design for 7.
+  5 ms). The MCP door's listing is the lean one too. Release notes and commit
+  messages (6) followed the same day: the newest release's notes and main's three
+  newest messages, cut short, searched behind names, classes and owners, the
+  reason quoting the words found; never a restricted dataset's. Left: the design
+  for 7 (a file by its path across datasets).
 
 Looked at and not taken: discussions and pull requests on a dataset (the paired git
 repository's host has them); collections and likes (stars and groups cover it until

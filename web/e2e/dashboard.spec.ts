@@ -1152,6 +1152,24 @@ test('search answers as you type on every page: ranked, a typo forgiven, and it 
   await expect(page).toHaveURL(/health=fail/);
   await expect(page.getByRole('button', { name: 'Remove the filter Health: failing' })).toBeVisible();
 
+  // What people wrote is searched too: a release's notes, quoted...
+  await page.goto('/d/e2e/datasets/demo');
+  const box2 = page.getByRole('combobox', { name: 'Search datasets' });
+  const found2 = page.getByRole('listbox', { name: 'Search results' });
+  await box2.fill('redrawn');
+  await expect(found2.getByRole('option', { name: /e2e\/datasets\/boxes/ })).toContainText('v1.1.0 notes: “…the person box was redrawn. Nothing else moved.”');
+  // ...and a commit message.
+  await box2.fill('seconds');
+  await expect(found2.getByRole('option', { name: /e2e\/datasets\/video/ })).toContainText('commit “three seconds of street”');
+  // Never a restricted dataset's words: they are its content.
+  const listing = (await (await page.request.get('/v0/datasets?mosaic=0', { headers: { authorization: 'Bearer e2e-dashboard-token' } })).json()) as {
+    datasets: { name: string; notes: string | null; messages: string[] }[];
+  };
+  const faces = listing.datasets.find((d) => d.name === 'e2e/datasets/faces')!;
+  expect(faces.notes).toBeNull();
+  expect(faces.messages).toEqual([]);
+  expect(listing.datasets.find((d) => d.name === 'e2e/datasets/video')!.messages).toContain('three seconds of street');
+
   // The palette asks the same engine.
   await page.goto('/d/e2e/datasets/demo');
   await expect(page.getByRole('region', { name: 'Use this dataset' })).toBeVisible();
