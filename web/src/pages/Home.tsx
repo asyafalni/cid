@@ -15,6 +15,7 @@ import { Marked } from '../SearchBox';
 import { lift, search as findAll } from '../search';
 import { Icon } from '../icons';
 import { TypeIcon } from '../TypeTile';
+import { Welcome } from '../Welcome';
 
 // Datasets home (docs/dashboard.md §4.1): the fleet. A sky with the search
 // in it, then a card per dataset, led by a mosaic of real previews (or type
@@ -183,12 +184,7 @@ export function Home() {
 
   if (datasets.length === 0) {
     return (
-      <div className="empty blueprint">
-        <Airship className="empty-airship" />
-        <h2>No datasets yet</h2>
-        <p>The hangar is empty. Create the first dataset from a folder of files:</p>
-        <code className="chip">cid init cid@host:org/datasets/name --git &lt;git-url&gt;</code>
-      </div>
+      <Welcome />
     );
   }
 

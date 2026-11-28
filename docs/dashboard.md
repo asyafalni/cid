@@ -400,7 +400,15 @@ data or over a picture (3.4).
   (`dataset_reads`), counted where the server hands the CLI a version's items; a
   count, never who. Reads through the Hugging Face and MCP doors are not counted.
 - *Built (2026-11-23):* each card's health marks (the Health tab's own checks).
-  Searching descriptions waits on card editing, which is a parked decision.
+  Descriptions are searched since 2026-11-28 (a card's purpose, written through the
+  API).
+
+- **An empty server** (built 2026-11-28) shows a welcome instead of an empty grid:
+  five steps from nothing to a first release (get the command, `cid init`, add,
+  commit and push, `cid tag`, then `cid clone` for anyone with access), each with a
+  command that works as pasted and a Copy button. The dataset's path and its git
+  repository are typed once and every command follows, with this server's own
+  name in the address; a path cid would refuse is said before anyone pastes it.
 
 ### 4.2 Dataset › Overview
 

@@ -324,7 +324,10 @@ Close the "behind" rows without giving up an "ahead" one.
   in front of a dataset they know, give them four tasks (find an item, see what
   changed in the last release, get a subset onto their machine, say whether the
   labels look right), and watch without helping. What they stumble on goes to the
-  top of this tier.
+  top of this tier. The session is written out, ready to run (2026-11-28):
+  `docs/usability-session.md`, five tasks in words that are not cid's (a fifth:
+  hand it to a colleague's notebook), what to say and not say, and what to write
+  down. Running it is the owner's.
 
 - ~~**U12. The home sidebar.**~~ (built 2026-11-27; `docs/dashboard.md`, 4.1)
   *Decided 2026-11-27 with the owner, who found the home page awkward without one.* Not a rail on every page: cid has four destinations, and

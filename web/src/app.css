@@ -4174,3 +4174,128 @@ mark {
   margin: 0;
   white-space: pre-line;
 }
+
+/* An empty server's home: from nothing to a first release, five steps
+   that work as pasted (docs/dashboard.md 4.1). */
+.welcome {
+  display: grid;
+  gap: var(--space-6);
+  max-width: 52rem;
+}
+
+.welcome-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.welcome-head h2 {
+  margin: 0 0 var(--space-2);
+}
+
+.welcome-head p {
+  margin: 0;
+}
+
+.welcome-airship {
+  flex: none;
+  width: 8rem;
+  color: var(--text-muted);
+}
+
+.welcome-names {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.welcome-field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.welcome-field input {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.welcome-field input:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.welcome-field input[aria-invalid='true'] {
+  border-color: var(--warn);
+}
+
+.welcome-wrong {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--warn);
+}
+
+.welcome-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-6);
+}
+
+.welcome-step {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+/* The step's number on a brass rivet, the workshop's own mark. */
+.welcome-step-n {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 2px solid var(--brass);
+  border-radius: 50%;
+  color: var(--brass);
+  font-weight: 600;
+}
+
+.welcome-step h3 {
+  margin: var(--space-1) 0 var(--space-1);
+  font-size: 1rem;
+}
+
+.welcome-step p {
+  margin: 0 0 var(--space-2);
+}
+
+.welcome-step pre.command {
+  margin: 0;
+  white-space: pre;
+}
+
+.welcome-foot {
+  font-size: 0.85rem;
+}
+
+@media (max-width: 700px) {
+  .welcome-names {
+    grid-template-columns: 1fr;
+  }
+
+  .welcome-airship {
+    display: none;
+  }
+}
+
+.welcome-step .command-row {
+  align-items: flex-start;
+}

@@ -1308,6 +1308,29 @@ test('home on a phone: the sidebar folds under a button that says how many filte
   expect(await ways.evaluate((n) => n.scrollWidth - n.clientWidth)).toBe(0);
 });
 
+test('an empty server walks a newcomer to a first release, in commands that work as pasted', async ({ page }) => {
+  await signIn(page);
+  // This server as it is on its first day: no dataset at all.
+  await page.route('**/v0/datasets?mosaic=0&words=0', (r) => r.fulfill({ json: { datasets: [] } }));
+  await page.goto('/');
+  const welcome = page.getByRole('region', { name: 'No datasets yet' });
+  await expect(welcome).toBeVisible();
+  // Five steps, each with its command.
+  await expect(welcome.getByRole('listitem')).toHaveCount(5);
+  // The dataset's path, typed once, is in every command after it, with
+  // this server's own name; the git URL follows it until it is typed.
+  await welcome.getByLabel(/dataset's path/).fill('acme/datasets/calls');
+  await expect(welcome).toContainText('cid init cid@127.0.0.1:acme/datasets/calls --git git@gitlab.com:acme/datasets/calls.git');
+  await expect(welcome).toContainText('cid clone cid@127.0.0.1:acme/datasets/calls');
+  await expect(welcome).toContainText('cd calls');
+  await welcome.getByLabel(/git repository/).fill('git@git.example.org:acme/calls.git');
+  await expect(welcome).toContainText('--git git@git.example.org:acme/calls.git');
+  // A path cid would refuse is said before anyone pastes it.
+  await welcome.getByLabel(/dataset's path/).fill('calls');
+  await expect(welcome.getByText(/Two parts or more/)).toBeVisible();
+  await expect(welcome.getByLabel(/dataset's path/)).toHaveAttribute('aria-invalid', 'true');
+});
+
 test('home: a visited dataset appears under Recently viewed', async ({ page }) => {
   await signIn(page);
   await expect(page.getByRole('navigation', { name: 'Recently viewed' })).toHaveCount(0);
