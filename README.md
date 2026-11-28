@@ -118,7 +118,7 @@ and where an unknown address lands.
 ## Status
 
 **Pre-release.** The schema and protocols still change freely; the repo goes public at
-the first usable release. Design docs: [`CLAUDE.md`](CLAUDE.md) (rules and invariants),
+the first usable release. What it will hold: [`CHANGELOG.md`](CHANGELOG.md). Design docs: [`CLAUDE.md`](CLAUDE.md) (rules and invariants),
 [`docs/data-model.md`](docs/data-model.md), [`docs/access.md`](docs/access.md),
 [`docs/git-repository.md`](docs/git-repository.md),
 [`docs/dashboard.md`](docs/dashboard.md).

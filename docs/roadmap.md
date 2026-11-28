@@ -17,11 +17,29 @@ same change.
 
 Everything is on `main`; no branch or pull request is open (rechecked 2026-11-28).
 What is left that the code alone can settle is item 11's local disk (below); the rest
-waits on the owner (U11, the first release, the GitHub live check, card editing and
+waits on the owner (U11, the first release (prepared 2026-11-29, below), the GitHub live check, card editing and
 item 11's run on the office staging server), on the annotation platform (the Validator's report
 format, its embedder, an item's source) or on a parked decision (U10; a file found by
 its path across datasets, U17's last part, parked 2026-11-28).
 
+- **The first release, prepared 2026-11-29; tagging it is the owner's.**
+  `CHANGELOG.md` says what v0.1.0 holds, the security fix of 2026-11-27 among it.
+  A scan of the whole history before the repo goes public found no secret: no
+  token, key or private address in any commit (only the AWS documentation's
+  example key in a test, and a placeholder). Fixed on the way: the compose files
+  now say their `cid-local-…` values are public defaults, and the demo's card
+  gave its photos the boxes' licence (they are CC BY 2.0, the boxes CC BY 4.0).
+  Three things only the owner can settle before publishing:
+  1. **Where the repository lives.** `install.sh`, the README and the dashboard's
+     welcome download from `github.com/asyafalni/cid`, a personal account. If the
+     public home is an organisation, those three lines change with it.
+  2. **The author address in the history.** Every commit carries the owner's
+     work e-mail address; publishing the history publishes it. Keep it, or
+     rewrite the authors once before the first push to a public remote (the
+     only time rewriting history is harmless).
+  3. **What `CLAUDE.md` and the docs say about us**: they name our annotation
+     platform and our internal decision method (TypeSafe/Jev). Fine to keep, or
+     to say generically, before strangers read them.
 - **Done:** all of Tier A; Tier B except the rest of B6; the Hugging Face door (C1),
   models (C2) and lineage (C3); the first half of U1. The toolchain is Zig 0.17.1
   with nilo v0.8.0. U1 and U2 are done too: every page photographed in both themes at

@@ -32,7 +32,9 @@ services:
       CID_S3_SECRET_KEY: cid-local-secret
       CID_PUBLIC_URL: http://127.0.0.1:${CID_PORT:-7070}
       # The server's static token: full access, for the CLI (CID_TOKEN)
-      # and the dashboard's sign-in page.
+      # and the dashboard's sign-in page. Every cid-local-… value here is a
+      # public default for this machine only (it listens on 127.0.0.1):
+      # set your own before anyone else can reach the server.
       CID_TOKEN: ${CID_TOKEN:-cid-local-token}
       CID_TOKEN_SECRET: ${CID_TOKEN_SECRET:-cid-local-secret-for-short-lived-tokens}
     ports:

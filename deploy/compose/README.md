@@ -17,6 +17,13 @@ The first run builds the image from this repository, which takes a few minutes. 
 - the server and the dashboard are at <http://127.0.0.1:7070>;
 - the dashboard's sign-in page takes the server's token, `cid-local-token`.
 
+That token, and the other `cid-local-…` values in `docker-compose.yml`, are
+public defaults written in this repository, so that the walkthrough works as
+pasted. They are not a leak, and they protect nothing: the stack listens on
+127.0.0.1 only. Before anyone else can reach a server, set your own
+(`CID_TOKEN`, `CID_TOKEN_SECRET`, and the store's keys) or put it behind the
+sign-in of `docs/access.md`.
+
 ## 2. Get the `cid` command
 
 Once cid has a release, `install.sh` gets it (the [README](../../README.md),

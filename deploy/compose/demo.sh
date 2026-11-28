@@ -124,7 +124,7 @@ api POST "" '{"name":"demo/datasets/street-scenes","kind":"annotated","git_url":
 DS_ID=$($COMPOSE exec -T timescaledb psql -tA -U cid -d cid -c "SELECT dataset_id FROM datasets WHERE name = 'demo/datasets/street-scenes'")
 # What it is for, in its owners' words: the card. Search finds a dataset by
 # this and its name; each release keeps a copy for the git README.
-api PUT /demo/datasets/street-scenes/-/card '{"card":{"purpose":"Street photos with every vehicle, person, light and sign boxed, for training the street detector.","collection":"Fifty photos from an open collection, boxed by detector-v2 and corrected by a reviewer.","license":"CC BY 4.0, as the photos are"}}' >/dev/null
+api PUT /demo/datasets/street-scenes/-/card '{"card":{"purpose":"Street photos with every vehicle, person, light and sign boxed, for training the street detector.","collection":"Fifty photos from an open collection, boxed by detector-v2 and corrected by a reviewer.","license":"Photos CC BY 2.0, each author named in CREDITS.md; boxes CC BY 4.0, Google LLC (Open Images)"}}' >/dev/null
 api POST /demo/datasets/street-scenes/-/policy '{"version":"p1","body":{"rule":"box every vehicle, bicycle, person, traffic light and sign; occluded when part of it is hidden"}}' >/dev/null
 
 # Upload as the platform does: ask what is missing, PUT it, register it.
