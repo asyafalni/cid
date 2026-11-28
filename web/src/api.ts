@@ -17,7 +17,10 @@ export type DatasetSummary = {
   types: { ext: string; count: number }[];
   classes: string[];
   /** Finished previews only; empty for a restricted dataset. */
+  /** The card's thumbnails; empty in the listing, asked for by name (`getMosaics`). */
   mosaic: { hash: string; url: string }[];
+  /** How many thumbnails the card has. */
+  pictures: number;
   /** Starred by the signed-in person (always false for the server token). */
   starred: boolean;
   /** Display names of the dataset's owners (Maintainers). */
@@ -164,8 +167,16 @@ export function commitAlias(id: string): string {
   return `${id.replaceAll('-', '')}00000000`;
 }
 
+/** Every dataset the caller may read, lean: no thumbnail links, which are
+ * most of a listing's bytes (`pictures` says how many a card has). */
 export function listDatasets(): Promise<{ datasets: DatasetSummary[] }> {
-  return request('/v0/datasets');
+  return request('/v0/datasets?mosaic=0');
+}
+
+/** The cards' thumbnails for these datasets (120 names at most), by name. */
+export async function getMosaics(names: string[]): Promise<Map<string, DatasetSummary['mosaic']>> {
+  const got = await post<{ datasets: { name: string; mosaic: DatasetSummary['mosaic'] }[] }>('/v0/mosaics', { names });
+  return new Map(got.datasets.map((d) => [d.name, d.mosaic]));
 }
 
 export type StateItem = {

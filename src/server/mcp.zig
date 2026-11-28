@@ -132,7 +132,8 @@ fn call(
     name: []const u8,
     args: std.json.ObjectMap,
 ) error{ UnknownTool, OutOfMemory }!Called {
-    if (eql(name, "list_datasets")) return get(arena, deps, scope, auth, "/v0/datasets");
+    // Lean: an agent reads the listing, it does not draw its thumbnails.
+    if (eql(name, "list_datasets")) return get(arena, deps, scope, auth, "/v0/datasets?mosaic=0");
 
     const known = [_][]const u8{ "get_dataset", "list_releases", "list_commits", "browse_items", "list_folder", "compare_versions", "query_sql", "get_health" };
     for (known) |k| {

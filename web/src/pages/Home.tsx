@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { ApiError, getMe, kindLabel, listDatasets, setStar, type DatasetSummary } from '../api';
+import { ApiError, getMe, getMosaics, kindLabel, listDatasets, setStar, type DatasetSummary } from '../api';
 import { humanBytes } from '../format';
 import { Thumb } from '../Thumb';
 import { Airship } from '../Airship';
@@ -110,29 +110,10 @@ export function Home() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  if (query.isPending) return <HomeSkeleton />;
-  if (query.isError) {
-    const err = query.error;
-    return (
-      <div className="panel notice" role="alert">
-        <p>{err instanceof ApiError ? err.message : 'The server did not answer.'}</p>
-        {err instanceof ApiError && err.next && <p className="quiet">{err.next}</p>}
-      </div>
-    );
-  }
-
-  const datasets = query.data.datasets;
-  if (datasets.length === 0) {
-    return (
-      <div className="empty blueprint">
-        <Airship className="empty-airship" />
-        <h2>No datasets yet</h2>
-        <p>The hangar is empty. Create the first dataset from a folder of files:</p>
-        <code className="chip">cid init cid@host:org/datasets/name --git &lt;git-url&gt;</code>
-      </div>
-    );
-  }
-
+  // Everything below is worked out before the early answers (loading, an
+  // error, no datasets), because the cards' thumbnails are asked for by a
+  // hook, and a hook runs on every draw.
+  const datasets = query.data?.datasets ?? [];
   // With words in the search, the best match comes first unless a sort is
   // asked for, and each card says what matched (search.ts).
   // Asked of the whole listing, then narrowed: what counts as a typo must
@@ -145,6 +126,25 @@ export function Home() {
   // thousand cards drawn before the first can be read. More come as the
   // end nears, or at a press.
   const shown = every.slice(0, limit);
+  // The thumbnails of the cards drawn, a page of names a request: the
+  // listing carries none (they were most of its bytes at a thousand
+  // datasets). Links live fifteen minutes; asked again before that.
+  const withPictures = shown.filter((d) => d.pictures > 0).map((d) => d.name);
+  const pages: string[][] = [];
+  for (let i = 0; i < withPictures.length; i += cards_a_page) pages.push(withPictures.slice(i, i + cards_a_page));
+  const mosaics = useQueries({
+    queries: pages.map((names) => ({
+      queryKey: ['mosaics', names.join('\n')],
+      queryFn: () => getMosaics(names),
+      staleTime: 10 * 60_000,
+    })),
+  });
+  const thumbs = new Map<string, DatasetSummary['mosaic']>();
+  mosaics.forEach((m, i) => {
+    // An answer that could not be had draws the card without pictures.
+    if (m.data) for (const name of pages[i]) thumbs.set(name, m.data.get(name) ?? []);
+    else if (m.isError) for (const name of pages[i]) thumbs.set(name, []);
+  });
   const why = (d: DatasetSummary) => {
     const reasons = found.get(d.name)?.why ?? [];
     return reasons.length > 0 && <span className="search-why data"> · matches {reasons.join(', ')}</span>;
@@ -156,6 +156,28 @@ export function Home() {
   const recent = recentDatasets().filter((n) => byName.has(n));
   const starred = datasets.filter((d) => d.starred).map((d) => d.name);
   const list = search.layout === 'list';
+
+  if (query.isPending) return <HomeSkeleton />;
+  if (query.isError) {
+    const err = query.error;
+    return (
+      <div className="panel notice" role="alert">
+        <p>{err instanceof ApiError ? err.message : 'The server did not answer.'}</p>
+        {err instanceof ApiError && err.next && <p className="quiet">{err.next}</p>}
+      </div>
+    );
+  }
+
+  if (datasets.length === 0) {
+    return (
+      <div className="empty blueprint">
+        <Airship className="empty-airship" />
+        <h2>No datasets yet</h2>
+        <p>The hangar is empty. Create the first dataset from a folder of files:</p>
+        <code className="chip">cid init cid@host:org/datasets/name --git &lt;git-url&gt;</code>
+      </div>
+    );
+  }
 
   const star = (d: DatasetSummary) =>
     person && (
@@ -266,7 +288,7 @@ export function Home() {
             <ul className="manifest">
               {shown.map((d) => (
                 <li key={d.name} className="manifest-row panel">
-                  <Mosaic dataset={d} />
+                  <Mosaic dataset={d} thumbs={thumbs.get(d.name)} />
                   <div className="manifest-main">
                     <Link to="/d/$" params={{ _splat: d.name }} className="data manifest-name">
                       <Marked text={d.name} marks={found.get(d.name)?.marks ?? []} />
@@ -292,7 +314,7 @@ export function Home() {
             <ul className="ds-cards">
               {shown.map((d) => (
                 <li key={d.name} className="ds-card panel">
-                  <Mosaic dataset={d} />
+                  <Mosaic dataset={d} thumbs={thumbs.get(d.name)} />
                   <div className="ds-card-body">
                     <div className="ds-card-title">
                       {/* The whole card is the link's target area (::after). */}
@@ -410,11 +432,16 @@ function HealthMark({ d }: { d: DatasetSummary }) {
 // Real previews where the worker has built them; otherwise the dataset's
 // most common file types as tiles — never a blank square, and never a
 // clear thumbnail of a restricted dataset (the server sends none).
-function Mosaic({ dataset: d }: { dataset: DatasetSummary }) {
-  if (d.mosaic.length > 0) {
+// `thumbs` is undefined while the links for this card are on their way:
+// its pictures' room is kept, so nothing moves when they come.
+function Mosaic({ dataset: d, thumbs }: { dataset: DatasetSummary; thumbs: DatasetSummary['mosaic'] | undefined }) {
+  if (d.pictures > 0 && thumbs === undefined) {
+    return <span className={`mosaic mosaic--${Math.min(d.pictures, 4)} skeleton-block`} aria-hidden="true" />;
+  }
+  if (thumbs && thumbs.length > 0) {
     return (
-      <span className={`mosaic mosaic--${Math.min(d.mosaic.length, 4)}`} aria-hidden="true">
-        {d.mosaic.slice(0, 4).map((m) => (
+      <span className={`mosaic mosaic--${Math.min(thumbs.length, 4)}`} aria-hidden="true">
+        {thumbs.slice(0, 4).map((m) => (
           <Thumb key={m.hash} src={m.url} alt="" label="" lazy />
         ))}
       </span>

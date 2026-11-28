@@ -511,11 +511,13 @@ today is the hub's own ground: finding one thing among many, and saying how to u
     holds the word, and `d042` finds its 10;
   - a keystroke to its results: 23 to 31 ms in the top bar's box, 21 to 30 ms on
     the home page (budget 50); a sidebar filter 67 ms (budget 100).
-  Still open from it: the listing is 2.2 MB of JSON, plain from the server. The
-  proxy configs compress it now (`deploy/proxy/`); a server reached with no proxy
-  sends it whole. The lasting fix is a listing without thumbnail links and one
-  request for those of the cards on screen. Next, in order: that; release notes
-  and messages in the listing (6); the design for 7.
+  The listing was 2.2 MB of JSON, most of it thumbnail links, plain from the
+  server. The proxy configs compress it now (`deploy/proxy/`), and since
+  2026-11-28 the dashboard asks for a lean listing (`GET /v0/datasets?mosaic=0`:
+  no links, 369 KB at 1,001 datasets, 0.04 s) and for the thumbnails of the cards
+  it draws, a page of names a request (`POST /v0/mosaics`: 60 cards, 132 KB,
+  5 ms). The MCP door's listing is the lean one too. Next, in order: release
+  notes and messages in the listing (6); the design for 7.
 
 Looked at and not taken: discussions and pull requests on a dataset (the paired git
 repository's host has them); collections and likes (stars and groups cover it until

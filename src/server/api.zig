@@ -241,11 +241,22 @@ fn handleInner(
         // The dataset's name is in the body; createDataset checks scope.
         return createDataset(arena, deps, scope, auth_header, body);
     }
-    if (eql(method, "GET") and eql(target, "/v0/datasets")) {
+    // The listing, whole or lean (`?mosaic=0`: no thumbnail links, which
+    // are most of its bytes; the home page asks for those of the cards it
+    // draws, below), and the cards' thumbnails for a page of names.
+    const lean = eql(target, "/v0/datasets?mosaic=0");
+    const mosaics = eql(method, "POST") and eql(target, "/v0/mosaics");
+    if ((eql(method, "GET") and (eql(target, "/v0/datasets") or lean)) or mosaics) {
+        var only: []const []const u8 = &.{};
+        if (mosaics) {
+            const req = parseBody(struct { names: []const []const u8 }, arena, body) orelse return error.BadRequest;
+            if (req.names.len == 0 or req.names.len > mosaic_names) return error.BadRequest;
+            only = req.names;
+        }
         // Listing crosses datasets, so a per-dataset token cannot do it:
         // the static token only, until OAuth brings account-level views.
-        if (tokenOk(deps.token, auth_header)) return listDatasets(arena, deps, scope, null);
-        if (caller.account) |account| return listDatasets(arena, deps, scope, account);
+        if (tokenOk(deps.token, auth_header)) return listDatasets(arena, deps, scope, null, .{ .links = !lean, .only = only });
+        if (caller.account) |account| return listDatasets(arena, deps, scope, account, .{ .links = !lean, .only = only });
         return errorResponse(arena, .unauthorized, "listing needs you signed in", try std.fmt.allocPrint(arena, "Run the sign-in again: {s} on the dashboard, or the server token.", .{signInWords(deps)}));
     }
 
@@ -580,7 +591,18 @@ pub fn lookupDataset(arena: std.mem.Allocator, deps: *Deps, scope: anytype, name
     return .{ .id = row.dataset_id, .name = name, .kind = row.kind, .restricted = row.restricted };
 }
 
-fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: ?[]const u8) HandleError!Response {
+/// The names one request for cards' thumbnails may carry.
+const mosaic_names = 120;
+
+const Listing = struct {
+    /// Sign the cards' thumbnails. Off, a card still says how many it has
+    /// (`pictures`), so the page keeps their room.
+    links: bool = true,
+    /// Only these datasets (of those the caller may read); empty for all.
+    only: []const []const u8 = &.{},
+};
+
+fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: ?[]const u8, opts: Listing) HandleError!Response {
     const Row = struct {
         pub const nilo_table = .projection;
         dataset_id: []const u8,
@@ -616,8 +638,9 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         "LEFT JOIN commits c ON c.commit_id = h.commit_id " ++
         // A signed-in person sees the datasets they may read; the static
         // token (NULL here) sees every one.
-        "WHERE $1::text IS NULL OR EXISTS (SELECT 1 FROM access a WHERE a.dataset_id = d.dataset_id AND a.account_id = $1) " ++
-        "ORDER BY d.name", .{account}) catch return error.Db;
+        "WHERE ($1::text IS NULL OR EXISTS (SELECT 1 FROM access a WHERE a.dataset_id = d.dataset_id AND a.account_id = $1)) " ++
+        "AND (cardinality($2::text[]) = 0 OR d.name = ANY($2::text[])) " ++
+        "ORDER BY d.name", .{ account, opts.only }) catch return error.Db;
 
     const Thumb = struct { hash: []const u8, url: []const u8 };
     const Type = struct { ext: []const u8, count: u64 };
@@ -636,6 +659,8 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         types: []const Type,
         classes: []const []const u8,
         mosaic: []const Thumb,
+        /// How many thumbnails the card has, links or not.
+        pictures: usize,
         starred: bool,
         owners: []const []const u8,
         /// The head's checks, only when already kept (prepared in the
@@ -684,9 +709,12 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         // none where a blur does not exist yet: never a clear thumbnail
         // (invariant 20).
         var mosaic: std.ArrayList(Thumb) = .empty;
+        var pictures: usize = 0;
         for (st.visual) |hash| {
             const blurred = drawn.get(hash) orelse continue;
             if (row.restricted and !blurred) continue;
+            pictures += 1;
+            if (!opts.links) continue;
             const key = (if (row.restricted) preview_worker.blurKey(arena, hash) else preview_worker.thumbKey(arena, hash)) catch return error.OutOfMemory;
             const url = signed.get(key) orelse url: {
                 const fresh = deps.s3.presignGet(scope, key, presign_secs) catch return error.Storage;
@@ -708,6 +736,7 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
             .types = types,
             .classes = if (row.restricted) &.{} else class_names,
             .mosaic = mosaic.items,
+            .pictures = pictures,
             .starred = row.starred,
             .owners = try splitLines(arena, row.owners orelse ""),
             .health = health: {

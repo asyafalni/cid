@@ -92,10 +92,16 @@ SQL
 fi
 
 echo "datasets: $(psql -c "SELECT count(*) FROM datasets")"
-# The listing, as the home page and every search box ask for it.
+# The listing, as the home page and every search box ask for it (lean: no
+# thumbnail links), then whole, then the links for one page of cards.
 for run in 1 2 3 4 5; do
   curl -s -o "$WORK/listing.json" -w "listing $run: %{time_total} s, %{size_download} bytes\n" \
-    -H "Authorization: Bearer $TOKEN" "$CID_SERVER/v0/datasets"
+    -H "Authorization: Bearer $TOKEN" "$CID_SERVER/v0/datasets?mosaic=0"
 done
 gzip -c "$WORK/listing.json" | wc -c | sed 's/^/listing gzipped: /; s/$/ bytes/'
+curl -s -o /dev/null -w "listing with every link: %{time_total} s, %{size_download} bytes\n" \
+  -H "Authorization: Bearer $TOKEN" "$CID_SERVER/v0/datasets"
+names=$(psql -c "SELECT string_agg('\"' || name || '\"', ',') FROM (SELECT name FROM datasets ORDER BY name LIMIT 60) s")
+curl -s -o /dev/null -w "thumbnails for 60 cards: %{time_total} s, %{size_download} bytes\n" \
+  -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' -X POST "$CID_SERVER/v0/mosaics" -d "{\"names\":[$names]}"
 [ -z "${KEEP:-}" ] || echo "server left up at $CID_SERVER (token $TOKEN, pid $SERVE)"

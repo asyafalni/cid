@@ -332,8 +332,12 @@ data or over a picture (3.4).
   - The home page draws 60 cards and more as the end nears ("Show more" does it
     by hand), so a server with a thousand datasets opens as fast as one with ten.
     Measured at 1,001 datasets (`tests/bench/listing_1k.sh`, 2026-11-28): the
-    listing 0.05 s, the first card 0.24 s after sign-in, a keystroke to its
+    listing 0.04 s, the first card 0.24 s after sign-in, a keystroke to its
     results 21 to 31 ms.
+  - The listing the dashboard reads carries no thumbnail links (they were five
+    sixths of its bytes): `GET /v0/datasets?mosaic=0` says how many pictures a
+    card has, and `POST /v0/mosaics` hands out the links for the cards drawn, a
+    page of names a request. A card keeps its pictures' room while they come.
   - Not yet: release notes and commit messages, and a file by its path across
     datasets.
 - **The sidebar** (roadmap U12, built 2026-11-27), left of the cards, in place of a

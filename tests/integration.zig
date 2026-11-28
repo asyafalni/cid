@@ -4203,6 +4203,31 @@ test "sniffing: a CLI-pushed PNG earns its type, dimensions and preview" {
     try std.testing.expectEqual(@as(usize, 1), card.mosaic.len);
     try std.testing.expectEqualStrings(&hh, card.mosaic[0].hash);
 
+    // The lean listing, as the dashboard asks for it: no link, but how many
+    // pictures the card has; then the links for the cards it draws, by name.
+    // A name the server does not hold is simply not answered.
+    {
+        const Lean = struct { name: []const u8, pictures: usize, mosaic: []const struct { hash: []const u8, url: []const u8 } };
+        const lean = cid.api.handle(arena, &deps, &scope, "GET", "/v0/datasets?mosaic=0", "Bearer test-token", "");
+        try std.testing.expectEqual(std.http.Status.ok, lean.status);
+        const all = try std.json.parseFromSliceLeaky(struct { datasets: []const Lean }, arena, lean.body, .{ .ignore_unknown_fields = true });
+        try std.testing.expectEqual(listed.datasets.len, all.datasets.len);
+        for (all.datasets) |d| {
+            try std.testing.expectEqual(@as(usize, 0), d.mosaic.len);
+            if (std.mem.eql(u8, d.name, "test/datasets/sniff")) try std.testing.expectEqual(@as(usize, 1), d.pictures);
+        }
+        try std.testing.expect(std.mem.indexOf(u8, lean.body, "X-Amz-Signature") == null);
+
+        const asked = cid.api.handle(arena, &deps, &scope, "POST", "/v0/mosaics", "Bearer test-token", "{\"names\":[\"test/datasets/sniff\",\"test/datasets/no-such\"]}");
+        try std.testing.expectEqual(std.http.Status.ok, asked.status);
+        const some = try std.json.parseFromSliceLeaky(struct { datasets: []const Lean }, arena, asked.body, .{ .ignore_unknown_fields = true });
+        try std.testing.expectEqual(@as(usize, 1), some.datasets.len);
+        try std.testing.expectEqualStrings(&hh, some.datasets[0].mosaic[0].hash);
+        try std.testing.expect(std.mem.indexOf(u8, some.datasets[0].mosaic[0].url, "thumb.webp") != null);
+        // No names, or more than a page of them, is a wrong request.
+        try std.testing.expectEqual(std.http.Status.bad_request, cid.api.handle(arena, &deps, &scope, "POST", "/v0/mosaics", "Bearer test-token", "{\"names\":[]}").status);
+    }
+
     const cached = try db.rawOne([]const u8, &fscope, "SELECT c.stats::text FROM refs r JOIN commits c ON c.commit_id = r.commit_id " ++
         "JOIN datasets d ON d.dataset_id = r.dataset_id WHERE d.name = 'test/datasets/sniff' AND r.name = 'main'", .{});
     const Stored = struct { v: u32, items: u64 };
