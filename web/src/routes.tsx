@@ -13,7 +13,7 @@ import { Keys } from './pages/Keys';
 import { Tokens } from './pages/Tokens';
 import { NotFound } from './pages/NotFound';
 import { getMe } from './api';
-import type { HomeSearch } from './homeFilter';
+import { sizeBuckets, type HomeSearch, type SizeBucket } from './homeFilter';
 
 // Signed in means the server says so: a GitLab session cookie or a pasted
 // token, either way answered by /v0/me. Asked once per page load; signing
@@ -48,6 +48,8 @@ const homeRoute = createRoute({
     group: typeof search.group === 'string' && search.group !== '' ? search.group : undefined,
     kind: search.kind === 'files' || search.kind === 'annotated' || search.kind === 'model' ? search.kind : undefined,
     type: typeof search.type === 'string' ? search.type : undefined,
+    modality: typeof search.modality === 'string' && search.modality !== '' ? search.modality : undefined,
+    size: (sizeBuckets as readonly unknown[]).includes(search.size) ? (search.size as SizeBucket) : undefined,
     released: search.released === 'yes' || search.released === 'no' ? search.released : undefined,
     restricted: search.restricted === 'yes' || search.restricted === 'no' ? search.restricted : undefined,
     health: search.health === 'fail' || search.health === 'warn' || search.health === 'pass' ? search.health : undefined,

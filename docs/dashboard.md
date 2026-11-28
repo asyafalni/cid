@@ -382,8 +382,15 @@ data or over a picture (3.4).
   (recently viewed lives in the viewer's browser; a star is a per-person bookmark kept
   on the server for the signed-in person (`stars`), so the server token, which is
   nobody, cannot star); **Groups**, the dataset paths as a tree (`group=`); then
-  **Kind**, **File type**, **Releases**, **Access** (restricted or open) and
-  **Health** (failing, warnings, passing, from the head's kept checks). A group is
+  **Kind**, **Modality** (image, video, audio, tabular, text, document, model
+  weights, other: from the file types a dataset holds), **File type**, **Size** (by
+  items: under 1K, to 100K, to 1M, to 10M, more), **Releases**, **Access**
+  (restricted or open) and **Health** (failing, warnings, passing, from the head's
+  kept checks). Since 2026-11-28 every group but the path tree is chips, after
+  Hugging Face's: each value's drawing in a small square (a modality and its file
+  types share a hue; the icon and the word say it too), its word and its count,
+  as many to a row as fit; the value in use filled, with a brass edge and a ×.
+  `modality:video` is a filter word too. A group is
   drawn only when it offers a choice.
   - Every value is a button with its count, **counted against the other filters**,
     so a count is what a click gives. A value that would give nothing stays in its

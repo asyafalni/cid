@@ -1,4 +1,10 @@
 import type { DatasetSummary } from './api';
+import { modalities, modalityLabel, modalityOf, type Modality } from './modality';
+
+/** A modality by the word a person types: its label (`audio`) or its name. */
+function modalityByWord(word: string): Modality | undefined {
+  return modalities.find((m) => m === word || modalityLabel[m] === word || (m === 'weights' && word === 'weights'));
+}
 import { recentDatasets } from './recent';
 
 // Search, the front door (docs/dashboard.md §4.1, roadmap U17): one engine
@@ -33,6 +39,7 @@ export type Hit = {
 export type Asked = {
   kind?: 'files' | 'annotated' | 'model';
   type?: string;
+  modality?: Modality;
   group?: string;
   health?: 'fail' | 'warn' | 'pass';
   restricted?: boolean;
@@ -45,6 +52,7 @@ export type Asked = {
 export const filterWords = {
   kind: 'files, annotated or model',
   type: 'a file type, as .wav',
+  modality: 'image, video, audio, tabular, text, document',
   class: 'a class the annotations name',
   owner: 'an owner, by name',
   group: 'a folder of the dataset paths',
@@ -73,6 +81,8 @@ export function parse(q: string | undefined): Parsed {
       asked.kind = value;
     } else if (key === 'type') {
       asked.type = value.startsWith('.') || value === 'file' ? value : `.${value}`;
+    } else if (key === 'modality' && modalityByWord(value)) {
+      asked.modality = modalityByWord(value);
     } else if (key === 'class') {
       asked.classes.push(value);
     } else if (key === 'owner') {
@@ -85,7 +95,7 @@ export function parse(q: string | undefined): Parsed {
       asked.restricted = value === 'restricted';
     } else if ((key === 'has' || key === 'no') && (value === 'release' || value === 'releases')) {
       asked.released = key === 'has';
-    } else if (key === 'kind' || key === 'health' || key === 'is' || key === 'has' || key === 'no') {
+    } else if (key === 'kind' || key === 'modality' || key === 'health' || key === 'is' || key === 'has' || key === 'no') {
       // One of a few fixed values, not yet one of them: still being typed.
     } else {
       words.push(token);
@@ -103,6 +113,7 @@ export function wordsOf(q: string | undefined): string[] {
 export function allows(d: DatasetSummary, a: Asked): boolean {
   if (a.kind && d.kind !== a.kind) return false;
   if (a.type && !d.types.some((t) => t.ext.toLowerCase() === a.type)) return false;
+  if (a.modality && !d.types.some((t) => modalityOf(t.ext) === a.modality)) return false;
   if (a.group && !d.name.toLowerCase().startsWith(`${a.group}/`)) return false;
   if (a.health) {
     const h = d.health;
@@ -348,6 +359,7 @@ export function offers(datasets: DatasetSummary[], q: string): Offer[] {
   for (const d of within) {
     if (key === 'kind') add(d.kind);
     else if (key === 'type') for (const t of d.types) add(t.ext.toLowerCase());
+    else if (key === 'modality') for (const m of new Set(d.types.map((t) => modalityOf(t.ext)))) add(modalityLabel[m]);
     else if (key === 'class') for (const c of d.classes) add(c.toLowerCase());
     else if (key === 'owner') for (const o of d.owners) add(o.toLowerCase().split(' ')[0]);
     else if (key === 'group') {
@@ -372,7 +384,7 @@ export function offers(datasets: DatasetSummary[], q: string): Offer[] {
  * sidebar's chips and can be taken off there. */
 export function lift(q: string | undefined): {
   q: string | undefined;
-  filters: { kind?: Asked['kind']; type?: string; group?: string; health?: Asked['health']; restricted?: 'yes' | 'no'; released?: 'yes' | 'no' };
+  filters: { kind?: Asked['kind']; type?: string; modality?: string; group?: string; health?: Asked['health']; restricted?: 'yes' | 'no'; released?: 'yes' | 'no' };
 } {
   const kept: string[] = [];
   const filters: ReturnType<typeof lift>['filters'] = {};
@@ -381,6 +393,7 @@ export function lift(q: string | undefined): {
     if (words.length > 0 || asked.classes.length > 0 || asked.owners.length > 0) kept.push(token);
     else if (asked.kind) filters.kind = asked.kind;
     else if (asked.type) filters.type = asked.type;
+    else if (asked.modality) filters.modality = asked.modality;
     else if (asked.group) filters.group = asked.group;
     else if (asked.health) filters.health = asked.health;
     else if (asked.restricted !== undefined) filters.restricted = asked.restricted ? 'yes' : 'no';

@@ -1,4 +1,5 @@
 import type { DatasetSummary } from './api';
+import { modalities, modalityLabel, modalityOf } from './modality';
 import { matcher } from './search';
 
 // The home page's filters (docs/dashboard.md §4.1): what the sidebar
@@ -11,6 +12,8 @@ export type HomeSearch = {
   group?: string;
   kind?: 'files' | 'annotated' | 'model';
   type?: string;
+  modality?: string;
+  size?: SizeBucket;
   released?: 'yes' | 'no';
   restricted?: 'yes' | 'no';
   health?: 'fail' | 'warn' | 'pass';
@@ -18,14 +21,30 @@ export type HomeSearch = {
   layout?: 'list';
 };
 
+/** How many items a dataset holds, in steps a person can tell apart. */
+export const sizeBuckets = ['tiny', 'small', 'medium', 'large', 'huge'] as const;
+export type SizeBucket = (typeof sizeBuckets)[number];
+const sizeLabel: Record<SizeBucket, string> = {
+  tiny: '< 1K items',
+  small: '1K–100K',
+  medium: '100K–1M',
+  large: '1M–10M',
+  huge: '> 10M',
+};
+function sizeOf(items: number): SizeBucket {
+  return items < 1_000 ? 'tiny' : items < 100_000 ? 'small' : items < 1_000_000 ? 'medium' : items < 10_000_000 ? 'large' : 'huge';
+}
+
 /** The filters a facet group sets, in the order the sidebar draws them. */
-export const facetKeys = ['group', 'kind', 'type', 'released', 'restricted', 'health'] as const;
+export const facetKeys = ['group', 'kind', 'modality', 'type', 'size', 'released', 'restricted', 'health'] as const;
 export type FacetKey = (typeof facetKeys)[number];
 
 export const facetTitle: Record<FacetKey, string> = {
   group: 'Groups',
   kind: 'Kind',
+  modality: 'Modality',
   type: 'File type',
+  size: 'Size',
   released: 'Releases',
   restricted: 'Access',
   health: 'Health',
@@ -36,6 +55,10 @@ export function valueLabel(key: FacetKey, value: string): string {
   switch (key) {
     case 'type':
       return value === 'file' ? 'no extension' : value;
+    case 'modality':
+      return modalityLabel[value as keyof typeof modalityLabel] ?? value;
+    case 'size':
+      return sizeLabel[value as SizeBucket] ?? value;
     case 'released':
       return value === 'yes' ? 'has releases' : 'none yet';
     case 'restricted':
@@ -67,6 +90,10 @@ function passes(d: DatasetSummary, key: FacetKey, s: HomeSearch): boolean {
       return !s.kind || d.kind === s.kind;
     case 'type':
       return !s.type || d.types.some((t) => t.ext === s.type);
+    case 'modality':
+      return !s.modality || d.types.some((t) => modalityOf(t.ext) === s.modality);
+    case 'size':
+      return !s.size || sizeOf(d.items) === s.size;
     case 'released':
       return !s.released || (s.released === 'yes') === Boolean(d.latest_release);
     case 'restricted':
@@ -98,6 +125,10 @@ export function facetValues(key: FacetKey, datasets: DatasetSummary[], s: HomeSe
         return [d.kind];
       case 'type':
         return d.types.map((t) => t.ext);
+      case 'modality':
+        return [...new Set(d.types.map((t) => modalityOf(t.ext)))];
+      case 'size':
+        return [sizeOf(d.items)];
       case 'released':
         return [d.latest_release ? 'yes' : 'no'];
       case 'restricted':
@@ -121,6 +152,8 @@ export function facetValues(key: FacetKey, datasets: DatasetSummary[], s: HomeSe
   const all = [...counts].map(([value, count]) => ({ value, count, depth: key === 'group' ? value.split('/').length - 1 : 0 }));
   const fixed: Partial<Record<FacetKey, string[]>> = {
     kind: ['annotated', 'files', 'model'],
+    modality: modalities,
+    size: [...sizeBuckets],
     released: ['yes', 'no'],
     restricted: ['yes', 'no'],
     health: ['fail', 'warn', 'pass'],

@@ -4382,3 +4382,107 @@ mark {
     display: none;
   }
 }
+
+/* The sidebar's values as chips (docs/dashboard.md 4.1): each value's
+   drawing in a small tinted square, its word, its count. A modality has
+   its own hue, picked to hold 3:1 against both themes' panels; the icon
+   and the word say it too, so colour is never the only sign. */
+:root {
+  --tint-image: #2a9d64;
+  --tint-video: #d63a6b;
+  --tint-sound: #9b5de5;
+  --tint-table: #3a7bd5;
+  --tint-text: #d9622b;
+  --tint-document: #a8780a;
+  --tint-weights: #0f9fae;
+  --tint-other: var(--text-muted);
+}
+
+.side-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.side-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 1.875rem;
+  padding: 3px var(--space-2) 3px 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.side-chip:not(:has(.side-chip-mark)) {
+  padding-left: var(--space-2);
+}
+
+.side-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--aether) 55%, var(--line));
+}
+
+.side-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.side-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The value in use: filled, a brass edge and a way off; aria-pressed says it. */
+.side-chip--on {
+  background: color-mix(in srgb, var(--aether) 16%, var(--panel));
+  border-color: var(--brass);
+  font-weight: 600;
+}
+
+.side-chip-off {
+  color: var(--text-muted);
+}
+
+.side-chip-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  color: var(--text-muted);
+}
+
+.side-chip-mark .icon {
+  width: 1rem;
+  height: 1rem;
+}
+
+.side-chip .side-count {
+  font-size: 0.75rem;
+}
+
+.tint-image { --tint: var(--tint-image); }
+.tint-video { --tint: var(--tint-video); }
+.tint-sound { --tint: var(--tint-sound); }
+.tint-table { --tint: var(--tint-table); }
+.tint-text { --tint: var(--tint-text); }
+.tint-document { --tint: var(--tint-document); }
+.tint-weights { --tint: var(--tint-weights); }
+.tint-other { --tint: var(--tint-other); }
+.tint-health-pass { --tint: var(--pass, #2a9d64); }
+.tint-health-warn { --tint: var(--warn); }
+.tint-health-fail { --tint: var(--fail); }
+
+.side-chip-mark[class*='tint-'] {
+  background: color-mix(in srgb, var(--tint) 20%, transparent);
+  color: var(--tint);
+}

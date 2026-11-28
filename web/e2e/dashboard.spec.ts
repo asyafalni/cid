@@ -1326,6 +1326,28 @@ test('home: the sidebar narrows by group and by filter, each value counted again
   await expect(page.getByLabel('Search datasets')).toBeFocused();
 });
 
+test('home: modality and size are chips with their drawings, and modality: is a filter word', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/?group=e2e');
+  const modality = page.getByRole('region', { name: 'Modality' });
+  // A chip is its drawing, its word and its count.
+  const audio = modality.getByRole('button', { name: /^audio \d/ });
+  await expect(audio.locator('svg.icon')).toHaveCount(1);
+  await audio.click();
+  await expect(page).toHaveURL(/modality=sound/);
+  await expect(page.getByRole('link', { name: 'e2e/datasets/media', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'e2e/datasets/boxes', exact: true })).toHaveCount(0);
+  await expect(modality.getByRole('button', { name: /^audio/ })).toHaveAttribute('aria-pressed', 'true');
+  // Size by items: every dataset here holds under a thousand, so the group
+  // has no choice to offer and is not drawn.
+  await expect(page.getByRole('region', { name: 'Size' })).toHaveCount(0);
+  // The same filter, typed.
+  await page.goto('/');
+  await page.getByLabel('Search datasets').fill('modality:video ');
+  await expect(page).toHaveURL(/modality=video/);
+  await expect(page.getByRole('button', { name: 'Remove the filter Modality: video' })).toBeVisible();
+});
+
 test('home on a phone: the sidebar folds under a button that says how many filters are on', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page);
