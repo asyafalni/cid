@@ -29,6 +29,7 @@ const pages: [string, string][] = [
   // The sidebar at work: a group and a filter on, then filters nothing meets.
   ['home-filtered', '/?group=e2e%2Fdatasets&kind=annotated&sort=reads'],
   ['home-filtered-none', '/?kind=model&health=fail'],
+  ['home-modality', '/?group=e2e&modality=image'],
   ['overview-model', '/d/e2e/models/tiny-bert'],
   ['browse-gallery-text', `${media}?view=browse&mode=gallery`],
   ['releases-one-version', '/d/e2e/datasets/docs?view=releases'],
@@ -169,6 +170,30 @@ for (const theme of themes) {
         await page.screenshot({ path: join(out!, `${name}.${theme}.${width}.png`), fullPage: true });
         for (const what of await measure(page)) findings.push({ page: name, theme, width, what });
       }
+      // The search dialog, open over a dataset's page with results in it.
+      await page.goto(`${boxes}`);
+      await page.waitForLoadState('networkidle');
+      await page.getByRole('button', { name: 'Search datasets and models' }).click();
+      await page.getByRole('combobox', { name: 'Search datasets' }).fill('e2e');
+      await page.getByRole('listbox', { name: 'Search results' }).getByRole('option').first().waitFor();
+      await page.screenshot({ path: join(out!, `search-dialog.${theme}.${width}.png`) });
+      for (const what of await measure(page)) findings.push({ page: 'search-dialog', theme, width, what });
+      await page.keyboard.press('Escape');
+      // The home sidebar folded on a narrow screen, opened.
+      if (width < 900) {
+        await page.goto('/?group=e2e&modality=image');
+        await page.waitForLoadState('networkidle');
+        await page.getByRole('button', { name: /^Filters/ }).click();
+        await page.screenshot({ path: join(out!, `home-filters-open.${theme}.${width}.png`), fullPage: true });
+        for (const what of await measure(page)) findings.push({ page: 'home-filters-open', theme, width, what });
+      }
+      // An empty server's welcome: the listing answered empty.
+      await page.route('**/v0/datasets?mosaic=0&words=0', (r) => r.fulfill({ json: { datasets: [] } }));
+      await page.goto('/');
+      await page.getByRole('region', { name: 'No datasets yet' }).waitFor();
+      await page.screenshot({ path: join(out!, `home-empty.${theme}.${width}.png`), fullPage: true });
+      for (const what of await measure(page)) findings.push({ page: 'home-empty', theme, width, what });
+      await page.unroute('**/v0/datasets?mosaic=0&words=0');
       await context.close();
       writeFileSync(join(out!, `measured.${theme}.${width}.json`), `${JSON.stringify(findings, null, 2)}\n`);
     });

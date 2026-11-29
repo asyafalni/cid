@@ -4090,7 +4090,10 @@ button.ann-attr:focus-visible {
 
 .welcome-step pre.command {
   margin: 0;
-  white-space: pre;
+  /* The whole command in sight, wrapped where it must: it is read before
+     it is pasted. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .welcome-foot {
