@@ -26,8 +26,8 @@ sign-in of `docs/access.md`.
 
 ## 2. Get the `cid` command
 
-Once cid has a release, `install.sh` gets it (the [README](../../README.md),
-"Install"). Until then, on Linux, take it out of the image you just built (the binary and the DuckDB library
+`install.sh` gets the newest release (the [README](../../README.md),
+"Install"). To use exactly the build this server runs, on Linux, take it out of the image you just built (the binary and the DuckDB library
 it needs beside it):
 
 ```sh

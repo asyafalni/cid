@@ -59,7 +59,8 @@ cid has three faces: the **CLI**, the **server**, and a **web dashboard** for br
 comparing and downloading datasets, designed to be a better experience than Hugging Face
 dataset pages (`docs/dashboard.md`). The CLI and server are written in **Zig**; the
 dashboard is React + TypeScript, built to static files and embedded in the server
-binary. The agent-first annotation platform (Go) is one of cid's users, not the only one.
+binary. An annotation platform (any labelling system that writes an annotated dataset
+through cid's server API) is one of cid's users, not the only one.
 
 **Every dataset is paired with a git repository** (on GitLab.com by default, or any
 other git host). cid writes its own files there: each release lands as one small git
@@ -87,8 +88,8 @@ such as code beside the dataset, is left as it is. Full spec: `docs/git-reposito
   A GitLab Maintainer of the repository a dataset's `--git` URL names creates it with
   only an SSH key (checked live with GitLab; the repository must be on that GitLab). Restricted datasets are enforced by the
   server inside per-dataset access, by decision: no row-level security (invariant 11).
-- **AI stays out of cid.** cid never calls an LLM or judgment API (TypeSafe/Jev
-  included) in the CLI or server. Being read by an agent is another matter: the MCP
+- **AI stays out of cid.** cid never calls an LLM or an AI judgment service in the CLI
+  or server. Being read by an agent is another matter: the MCP
   door and `cid help --json` serve an agent's client, as the Hugging Face door serves
   a library; cid makes no call of its own. The one permitted future exception is advisory-only
   dashboard scoring, Phase 3 at the earliest, decided then (`docs/dashboard.md`). The
@@ -333,7 +334,8 @@ makes every change between versions visible).
 | **owner** | Anyone with the Maintainer role on the dataset (tag, branch, merge, edit the card) |
 | **version** | A release or commit, as shown in a version picker |
 | **purge** | The audited, logged erasure of one content's bytes and previews — the single exception to "items are immutable"; history rows stay |
-| **Validator** | The annotation platform's quality-audit service; cid only stores and shows its reports |
+| **annotation platform** | Any labelling system (agents and reviewers drawing boxes, transcribing, tagging) that writes an annotated dataset through the server API and the INSERT-only `cid_writer` role. cid ships none; it versions what one writes |
+| **Validator** | An annotation platform's quality-audit service; cid only stores and shows its reports |
 
 In user-facing text say "release", not "tag", except in the `cid tag` command itself.
 
@@ -342,7 +344,7 @@ In user-facing text say "release", not "tag", except in the `cid tag` command it
 ## Architecture
 
 ```
-  Annotation platform (Go)       people and scripts          readers
+  An annotation platform         people and scripts          readers
   item bytes via server API;     (cid push)                  (cid clone / pull)
   revisions via INSERT                │ token                    │ token
           ▼                           ▼                          ▼

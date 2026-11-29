@@ -53,7 +53,7 @@ curl -fsSL https://github.com/asyafalni/cid/releases/latest/download/install.sh 
 
 It checks the download against the release's checksums, unpacks it under
 `~/.local/share/cid` and links `~/.local/bin/cid`; running it again upgrades.
-`CID_VERSION=v1.2.0` picks a release. (There is no release yet: until the first one,
+`CID_VERSION=v1.2.0` picks a release. (To run a build of your own instead,
 build it as below.)
 
 ## Try it

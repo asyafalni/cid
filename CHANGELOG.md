@@ -4,10 +4,9 @@ What each release of cid brings, newest first. A release is a tag `vX.Y.Z` on
 this repository; its binaries, for Linux and macOS on x86-64 and arm64, are on
 the release's page, and `install.sh` installs them (see the README).
 
-## v0.1.0 (not tagged yet)
+## v0.1.0 (2026-11-30)
 
-The first release: everything below is new. Until it is tagged, `install.sh`
-has nothing to download; build from source (README, "Build").
+The first release: everything below is new.
 
 Before 1.0 the database schema, the wire protocol and the storage layout may
 still change between releases. `cid admin migrate` moves a server's database

@@ -985,7 +985,7 @@ before/after picture, since it has none; it is the same answer `cid diff` prints
 Semantic search and "more like this" · embedding map with lasso filter · near-duplicate
 and outlier explorer · saved views. None of it is built.
 
-*Phase 3 maybe, decided then, not now:* advisory AI judgments (TypeSafe/Jev) for
+*Phase 3 maybe, decided then, not now:* advisory AI judgments (an AI judgment service) for
 card-quality scoring or ranking label-error candidates — hidden when unconfigured,
 advisory only, and never fed restricted content. Nothing in cid's core ever calls an
 AI service (see non-goals in `CLAUDE.md`).
