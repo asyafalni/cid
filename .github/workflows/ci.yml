@@ -171,12 +171,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The same processor floor as release.yml, so this checks what
+          # a release ships.
           - name: linux-arm64
             runs-on: ubuntu-24.04-arm
+            cpu: baseline
           - name: macos-arm64
             runs-on: macos-15
+            cpu: baseline
           - name: macos-x86_64
             runs-on: macos-15-intel
+            cpu: x86_64_v2
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 40
@@ -188,7 +193,7 @@ jobs:
       - name: Unit tests
         run: zig build test
       - name: Build
-        run: zig build -Doptimize=ReleaseFast --prefix "$RUNNER_TEMP/cid"
+        run: zig build -Doptimize=ReleaseFast -Dcpu=${{ matrix.cpu }} --prefix "$RUNNER_TEMP/cid"
       - name: The installed binary runs and hashes as on Linux
         shell: bash
         run: |

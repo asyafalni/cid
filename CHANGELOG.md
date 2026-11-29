@@ -4,6 +4,18 @@ What each release of cid brings, newest first. A release is a tag `vX.Y.Z` on
 this repository; its binaries, for Linux and macOS on x86-64 and arm64, are on
 the release's page, and `install.sh` installs them (see the README).
 
+## v0.1.1 (not tagged yet)
+
+- **Fixed: v0.1.0's binaries could crash** ("Illegal instruction", exit 132)
+  on any processor but the one GitHub built them on: they were built for that
+  machine's own processor, an AMD Zen 4, and `cid clone` stopped at its first
+  file on an Intel one. Releases are now built for the oldest processor of
+  their kind (any x86-64 of the last fifteen years, any arm64), and each Linux
+  build is run on an emulated old processor before anything is published. The
+  server image is built the same way. Hashing is a little slower than a build
+  for one's own processor (about 0.6 s a gigabyte instead of 0.4), still faster
+  than disks read. If v0.1.0 crashed for you, install again.
+
 ## v0.1.0 (2026-11-30)
 
 The first release: everything below is new.

@@ -18,14 +18,25 @@ jobs:
       fail-fast: true
       matrix:
         include:
+          # cpu: the oldest processor the binary is for, never the build
+          # machine's own. v0.1.0 was built for the runner's AMD Zen 4 and
+          # died on an Intel laptop at its first clone (SIGILL).
+          # x86_64_v2: any x86-64 of the last fifteen years (SSE4.2);
+          # baseline: any arm64 (on macOS, the first Apple chips).
           - name: linux-x86_64
             runs-on: ubuntu-24.04
+            cpu: x86_64_v2
+            qemu: qemu-x86_64 -cpu Nehalem
           - name: linux-arm64
             runs-on: ubuntu-24.04-arm
+            cpu: baseline
+            qemu: qemu-aarch64 -cpu cortex-a53
           - name: macos-arm64
             runs-on: macos-15
+            cpu: baseline
           - name: macos-x86_64
             runs-on: macos-15-intel
+            cpu: x86_64_v2
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 40
@@ -48,7 +59,21 @@ jobs:
           pnpm --dir web build
       - name: cid, at the tag's version
         shell: bash
-        run: zig build -Doptimize=ReleaseFast -Dversion="${GITHUB_REF_NAME#v}" --prefix "$RUNNER_TEMP/cid"
+        run: zig build -Doptimize=ReleaseFast -Dcpu=${{ matrix.cpu }} -Dversion="${GITHUB_REF_NAME#v}" --prefix "$RUNNER_TEMP/cid"
+      # The binary on the oldest processor it is for, emulated: an
+      # instruction that processor lacks stops the release here, before
+      # anything is published.
+      - name: Runs on the oldest processor it is for
+        if: matrix.qemu
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq qemu-user >/dev/null
+          head -c 20000000 /dev/urandom > "$RUNNER_TEMP/big.bin"
+          want=$("$RUNNER_TEMP/cid/bin/cid" hash-object "$RUNNER_TEMP/big.bin" tests/fixtures/people.parquet)
+          got=$(LD_LIBRARY_PATH="$RUNNER_TEMP/cid/bin:$RUNNER_TEMP/cid/lib" ${{ matrix.qemu }} "$RUNNER_TEMP/cid/bin/cid" hash-object "$RUNNER_TEMP/big.bin" tests/fixtures/people.parquet)
+          [ "$got" = "$want" ]
+          LD_LIBRARY_PATH="$RUNNER_TEMP/cid/bin:$RUNNER_TEMP/cid/lib" ${{ matrix.qemu }} "$RUNNER_TEMP/cid/bin/cid" help --json >/dev/null
       - name: Pack, and install what was packed
         shell: bash
         run: |
