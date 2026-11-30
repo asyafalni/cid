@@ -40,6 +40,14 @@ its path across datasets, U17's last part, parked 2026-11-28).
      change, with no fetch in the compile step; not proven with the network off,
      which changes Docker's cache). The cost of ReleaseSafe on the same machine:
      the image builds in 4 to 6 minutes after a source change, against 2 to 3.
+     And a stack that did not come back after a restart, seen once in CI's
+     walkthrough (2026-11-30): the step that makes the `cid` bucket asked the
+     store for its buckets a moment too early, took the failed answer for "no
+     bucket", tried to create it, was told it exists, and stopped; the server
+     waits on that step, so it never started. It now counts the bucket as there
+     only when the store's listing shows it, looking again for up to a minute and
+     creating it in between (run six times against a running store, once right
+     after the store restarted).
   2. ~~The scripted sessions CI does not run~~ (done 2026-11-30): `tests/usability.sh`
      passed its 159 checks and now runs in CI beside the agent's session.
   3. ~~Load~~ (done 2026-11-30, `tests/bench/load.sh`): one server, its own

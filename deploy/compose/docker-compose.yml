@@ -84,15 +84,28 @@ services:
     depends_on:
       seaweedfs:
         condition: service_healthy
-    # Only when missing: the stack is started again after a reboot, and
-    # SeaweedFS answers a second create with an error, which would keep
-    # the server from ever starting. Any other failure still stops it.
+    # Done when the bucket is seen in the store's own listing, never on
+    # the word of a create: the stack is started again after a reboot, and
+    # SeaweedFS answers a second create with an error. Asked a moment too
+    # early, the listing itself can fail though the store reports healthy;
+    # one such answer used to send this to a create that then failed, and
+    # the server never started. It looks again for up to a minute, and
+    # creates the bucket in between; only never seeing it stops the stack.
     entrypoint:
       - sh
       - -c
-      - >-
-        echo 's3.bucket.list' | weed shell -master=seaweedfs:9333 2>&1 | grep -qE '^[[:space:]]*cid([[:space:]]|$$)'
-        || echo 's3.bucket.create -name cid' | weed shell -master=seaweedfs:9333
+      - |
+        i=0
+        while [ "$$i" -lt 30 ]; do
+          if echo 's3.bucket.list' | weed shell -master=seaweedfs:9333 2>/dev/null | grep -qE '^[[:space:]]*cid([[:space:]]|$$)'; then
+            exit 0
+          fi
+          echo 's3.bucket.create -name cid' | weed shell -master=seaweedfs:9333 >/dev/null 2>&1
+          i=$$((i + 1))
+          sleep 2
+        done
+        echo "the bucket 'cid' could not be made or found in the store after a minute" >&2
+        exit 1
     restart: "no"
 
 volumes:
