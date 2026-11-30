@@ -107,6 +107,8 @@ cid push                        # uploads only what the server lacks
 `cid diff` compares `.csv`, `.parquet` and `.jsonl` files row by row, on the server.
 To see which cells changed, the table's key must be declared in a committed
 `.cidkeys` file, one rule a line: `people.csv  id`, or `events/  user_id,ts`.
+A dataset's card is its `CARD.md`: Markdown, each `## Heading` a field (`## Purpose`,
+`## License`, …); push it to main and the dashboard and the git README show it.
 Without one, an edited row shows as one removed and one added.
 
 ## Running a server to test against

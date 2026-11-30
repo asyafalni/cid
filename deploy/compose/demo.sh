@@ -122,7 +122,8 @@ repo street-scenes
 api POST "" '{"name":"demo/datasets/street-scenes","kind":"annotated","git_url":"/git/street-scenes.git"}' >/dev/null ||
     die "could not create demo/datasets/street-scenes"
 DS_ID=$($COMPOSE exec -T timescaledb psql -tA -U cid -d cid -c "SELECT dataset_id FROM datasets WHERE name = 'demo/datasets/street-scenes'")
-# What it is for, in its owners' words: the card. Search finds a dataset by
+# What it is for, in its owners' words: the card (an annotated dataset's comes from
+# its platform, through the API; a file dataset's is its CARD.md). Search finds a dataset by
 # this and its name; each release keeps a copy for the git README.
 api PUT /demo/datasets/street-scenes/-/card '{"card":{"purpose":"Street photos with every vehicle, person, light and sign boxed, for training the street detector.","collection":"Fifty photos from an open collection, boxed by detector-v2 and corrected by a reviewer.","license":"Photos CC BY 2.0, each author named in CREDITS.md; boxes CC BY 4.0, Google LLC (Open Images)"}}' >/dev/null
 api POST /demo/datasets/street-scenes/-/policy '{"version":"p1","body":{"rule":"box every vehicle, bicycle, person, traffic light and sign; occluded when part of it is hidden"}}' >/dev/null
@@ -225,9 +226,10 @@ cp "$ROOT/tests/fixtures/events.jsonl" tables/events.jsonl
 printf 'id,street,noise_db,recorded\n1,Main St,71,2026-03-01\n2,Harbour Rd,64,2026-03-01\n3,Station Sq,77,2026-03-02\n4,Park Ln,52,2026-03-02\n' > tables/sites.csv
 printf 'tables/sites.csv  id\n' > .cidkeys
 printf 'Field notes, March.\nRecorded at four sites with one handheld recorder.\nThe hum at Station Sq is the escalator.\n' > NOTES.txt
+# Its card, a file of the dataset like any other: each heading is a field.
+printf '# city-sounds\n\n## Purpose\nA noise survey of city streets: recordings, short clips of the crossings, the survey sheet and its tables.\n\n## How it was collected\nRecorded at five sites in March 2026 with a calibrated meter.\n' > CARD.md
 "$CID" init cid@127.0.0.1:demo/datasets/city-sounds --git /git/city-sounds.git >/dev/null
 "$CID" add . >/dev/null && "$CID" commit -m "March recordings, four sites" >/dev/null && "$CID" push >/dev/null
-api PUT /demo/datasets/city-sounds/-/card '{"card":{"purpose":"A noise survey of city streets: recordings, short clips of the crossings, the survey sheet and its tables.","collection":"Recorded at five sites in March 2026 with a calibrated meter."}}' >/dev/null
 "$CID" tag v1.0 -m "March: four sites, a calibration tone, two clips of the crossings." >/dev/null
 printf '5,Bridge St,69,2026-03-09\n' >> tables/sites.csv
 sed -i.bak 's/^3,Station Sq,77/3,Station Sq,79/' tables/sites.csv && rm tables/sites.csv.bak
@@ -243,9 +245,9 @@ mkdir -p "$WORK/street-detector" && cd "$WORK/street-detector"
 head -c 4000000 /dev/urandom > weights.bin
 printf '{\n  "architecture": "tiny-detector",\n  "input": [320, 240],\n  "classes": ["bicycle", "bus", "car", "motorcycle", "person", "traffic light", "traffic sign", "truck"]\n}\n' > config.json
 printf 'bicycle\nbus\ncar\nmotorcycle\nperson\ntraffic light\ntraffic sign\ntruck\n' > labels.txt
+printf '# street-detector\n\n## Purpose\nFinds vehicles, people, lights and signs in street photos.\n\n## Known gaps\nTrained on fifty daytime photos: not for night scenes.\n' > CARD.md
 "$CID" init cid@127.0.0.1:demo/models/street-detector --git /git/street-detector.git --model >/dev/null
 "$CID" add . >/dev/null && "$CID" commit -m "First training run" >/dev/null && "$CID" push >/dev/null
-api PUT /demo/models/street-detector/-/card '{"card":{"purpose":"Finds vehicles, people, lights and signs in street photos.","known_gaps":"Trained on fifty daytime photos: not for night scenes."}}' >/dev/null
 "$CID" tag v1.0.0 --trained-on demo/datasets/street-scenes@v1.1 -m "Trained 40 epochs on street-scenes v1.1." >/dev/null
 
 # --- previews: what the background loop would do within ten minutes ----------

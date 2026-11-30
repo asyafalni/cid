@@ -5279,6 +5279,108 @@ test "pieces the store lists but cannot read are dropped, and the next push send
     try std.testing.expectEqualSlices(u8, big, stored);
 }
 
+test "a dataset's CARD.md is its card: pushed to main, it is read; the API then defers to it" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+
+    var fixture: cid.db.Standalone = undefined;
+    try openFixture(&fixture);
+    defer fixture.close();
+    var fscope = cid.db.Run.init(std.testing.allocator);
+    defer fscope.deinit();
+    _ = try runMigrations();
+    var s3c: cid.blob.Client = undefined;
+    try openBlobs(&s3c, io);
+    defer s3c.deinit();
+
+    var standalone: cid.db.Standalone = undefined;
+    try standalone.open(std.testing.allocator, conninfo);
+    defer standalone.close();
+    var scope = cid.db.Run.init(std.testing.allocator);
+    defer scope.deinit();
+    var deps: cid.api.Deps = .{ .db = &standalone.db, .s3 = &s3c, .io = io, .gpa = std.testing.allocator, .token = "test-token" };
+    var direct: DirectTransport = .{ .deps = &deps, .scope = &scope, .auth = "Bearer test-token" };
+    const name = try std.fmt.allocPrint(arena, "test/datasets/card-{d}", .{std.Io.Timestamp.now(io, .real).nanoseconds});
+    const remote: cid.client.remote.Remote = .{ .t = direct.transport(), .name = name, .gpa = std.testing.allocator };
+    const card_route = try std.fmt.allocPrint(arena, "/v0/datasets/{s}/-/card", .{name});
+
+    var producer = std.testing.tmpDir(.{ .iterate = true });
+    defer producer.cleanup();
+    var cache = std.testing.tmpDir(.{});
+    defer cache.cleanup();
+    const address = try std.fmt.allocPrint(arena, "cid@test:{s}", .{name});
+    try cid.client.workspace.init(arena, io, producer.dir, address, "git@example.invalid:card.git");
+    try remote.createDataset(arena, "git@example.invalid:card.git");
+
+    const first =
+        \\# A test set
+        \\
+        \\Rows of numbers.
+        \\
+        \\## Purpose
+        \\To test the card.
+        \\
+        \\## License
+        \\CC0
+        \\
+    ;
+    try producer.dir.writeFile(io, .{ .sub_path = "CARD.md", .data = first });
+    try producer.dir.writeFile(io, .{ .sub_path = "rows.csv", .data = "a,b\n1,2\n" });
+    var ws = try cid.client.workspace.open(arena, io, producer.dir);
+    _ = try cid.client.workspace.add(arena, io, &ws, cache.dir, &.{"."});
+    _ = try cid.client.workspace.commit(arena, io, &ws, "with a card", "user:test");
+    _ = try cid.client.sync.push(arena, io, &ws, cache.dir, &remote);
+
+    // Pushed to main, it is the card, field by field.
+    const got = cid.api.handle(arena, &deps, &scope, "GET", card_route, "Bearer test-token", "");
+    try std.testing.expectEqual(std.http.Status.ok, got.status);
+    try std.testing.expect(std.mem.indexOf(u8, got.body, "\"description\":\"Rows of numbers.\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got.body, "\"purpose\":\"To test the card.\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, got.body, "\"license\":\"CC0\"") != null);
+
+    // The API defers to it, and says where the card is written.
+    const refused = cid.api.handle(arena, &deps, &scope, "PUT", card_route, "Bearer test-token", "{\"card\":{\"purpose\":\"elsewhere\"}}");
+    try std.testing.expectEqual(std.http.Status.conflict, refused.status);
+    try std.testing.expect(std.mem.indexOf(u8, refused.body, "CARD.md") != null);
+
+    // On a branch, a CARD.md is a draft: main's card stays.
+    const start = try remote.branchCreate(arena, "draft");
+    // Bytes the dataset already holds, which would make a different card.
+    const rows = "a,b\n1,2\n";
+    var dg: [32]u8 = undefined;
+    cid.hash.Hasher.hash(rows, &dg, .{});
+    const draft_body = try std.fmt.allocPrint(arena,
+        \\{{"branch":"draft","commits":[{{"id":"{s}","parent":"{s}","message":"draft card","author":"user:test","authored_at_ms":1760000000000,"changes":[{{"op":"add","path":"CARD.md","hash":"{s}","size":{d}}},{{"op":"add","path":"other/CARD.md","hash":"{s}","size":{d}}}]}}]}}
+    , .{ &cid.uuid7.Uuid.now(io).toString(), start, &std.fmt.bytesToHex(dg, .lower), rows.len, &std.fmt.bytesToHex(dg, .lower), rows.len });
+    const draft = cid.api.handle(arena, &deps, &scope, "POST", try std.fmt.allocPrint(arena, "/v0/datasets/{s}/-/push", .{name}), "Bearer test-token", draft_body);
+    try std.testing.expectEqual(std.http.Status.ok, draft.status);
+    const after_draft = cid.api.handle(arena, &deps, &scope, "GET", card_route, "Bearer test-token", "");
+    try std.testing.expect(std.mem.indexOf(u8, after_draft.body, "\"description\":\"Rows of numbers.\"") != null);
+
+    // Edited and pushed again, the card follows.
+    try producer.dir.writeFile(io, .{ .sub_path = "CARD.md", .data = "## Purpose\nTo test the card, again.\n" });
+    ws = try cid.client.workspace.open(arena, io, producer.dir);
+    _ = try cid.client.workspace.add(arena, io, &ws, cache.dir, &.{"."});
+    _ = try cid.client.workspace.commit(arena, io, &ws, "a new card", "user:test");
+    _ = try cid.client.sync.push(arena, io, &ws, cache.dir, &remote);
+    const again = cid.api.handle(arena, &deps, &scope, "GET", card_route, "Bearer test-token", "");
+    try std.testing.expect(std.mem.indexOf(u8, again.body, "\"purpose\":\"To test the card, again.\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, again.body, "license") == null);
+
+    // Removed, the card it last gave stays, and the API may write it again.
+    try producer.dir.deleteFile(io, "CARD.md");
+    ws = try cid.client.workspace.open(arena, io, producer.dir);
+    _ = try cid.client.workspace.add(arena, io, &ws, cache.dir, &.{"."});
+    _ = try cid.client.workspace.commit(arena, io, &ws, "no card file", "user:test");
+    _ = try cid.client.sync.push(arena, io, &ws, cache.dir, &remote);
+    const kept = cid.api.handle(arena, &deps, &scope, "GET", card_route, "Bearer test-token", "");
+    try std.testing.expect(std.mem.indexOf(u8, kept.body, "To test the card, again.") != null);
+    const written = cid.api.handle(arena, &deps, &scope, "PUT", card_route, "Bearer test-token", "{\"card\":{\"purpose\":\"from the API\"}}");
+    try std.testing.expectEqual(std.http.Status.ok, written.status);
+}
+
 test "gc: never deletes what a release or branch head holds; collected bytes can come back" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();

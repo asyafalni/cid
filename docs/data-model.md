@@ -47,7 +47,11 @@ which both revision tables use.
 **Dataset card.** The human-written card fields live in one row; everything countable
 comes from the version's statistics (`commits.stats`). Each release snapshots the card
 (see `refs.card`), so re-rendering an old release stays deterministic after the card is
-edited.
+edited. A file dataset's or a model's card is written in its `CARD.md` (src/core/card.zig:
+each `## Heading` a field, the text before the first the description) and read into this
+row when a push or merge to main changes it; while main has one, `PUT …/card` refuses
+(409) and names it. An annotated dataset's card comes from its platform through that
+route. Removing `CARD.md` leaves the last card it gave.
 
 ```sql
 CREATE TABLE dataset_cards (

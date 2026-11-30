@@ -44,6 +44,7 @@ pub const health = @import("core/health.zig");
 pub const purge = @import("core/purge.zig");
 pub const gc = @import("core/gc.zig");
 pub const derived = @import("core/derived.zig");
+pub const card = @import("core/card.zig");
 pub const preview = @import("preview/worker.zig");
 pub const media = @import("media/sniff.zig");
 pub const canonical = @import("manifest/canonical.zig");
@@ -116,6 +117,7 @@ test {
     _ = migrate;
     _ = release;
     _ = state;
+    _ = card;
     _ = canonical;
     _ = jcs;
     _ = exports.jsonl;

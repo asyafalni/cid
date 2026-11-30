@@ -17,7 +17,7 @@ same change.
 
 Everything is on `main`; no branch or pull request is open (rechecked 2026-11-28).
 What is left that the code alone can settle is item 11's local disk (below); the rest
-waits on the owner (U11, the GitHub live check, card editing and
+waits on the owner (U11, the GitHub live check and
 item 11's run on the office staging server), on the annotation platform (the Validator's report
 format, its embedder, an item's source) or on a parked decision (U10; a file found by
 its path across datasets, U17's last part, parked 2026-11-28).
@@ -172,7 +172,7 @@ its path across datasets, U17's last part, parked 2026-11-28).
   3. ~~U4 (the first minute)~~ (done 2026-11-21: what, how big, what kind, whose and
      the clone command all above the fold at 1440×900, checked by an e2e test; a
      dataset with no Maintainer now says "no owner named". What a dataset is *for*
-     waits on card editing, a parked decision).
+     is its card, written in `CARD.md` since 2026-12-01).
   4. ~~The rest of B6~~ (done 2026-11-21): ~~the attribute filter~~ (done 2026-11-21: index format v4,
      `attr_set`); ~~the List view~~ and ~~the identity filter~~ (done 2026-11-21;
      identities are `attrs.identity`, docs/data-model.md); ~~histograms~~ (done with U6).
@@ -538,7 +538,7 @@ today is the hub's own ground: finding one thing among many, and saying how to u
 | "Use this" | A tab per client: `datasets`, pandas, Polars, DuckDB, the hub library, its CLI, git | The same as tabs since U13: cid, `datasets`, `huggingface_hub`, an agent | **Level**; DuckDB and pandas tabs wait on a test |
 | Work in progress | A Jobs badge and drawer: pulls, indexing, exports, with progress | "git up to date" in the header; a version being prepared says nothing | **U14** |
 | How much it is used | Downloads over 30 days, on the card and as a sort | Clones, pulls and checkouts over 30 days, on the card and as a sort (U15) | **Level** |
-| Facts beside the card | A right rail: format, licence, task, rows, splits with sizes, used by | In the card itself: types, splits, classes, lineage | Level; licence and task wait on card editing (parked) |
+| Facts beside the card | A right rail: format, licence, task, rows, splits with sizes, used by | In the card itself: types, splits, classes, lineage | Level; the licence is the card's (`CARD.md`, 2026-12-01); licence and task facets not yet |
 | Search | `/` opens a palette grouped by kind | `Ctrl K`, datasets, tabs, items and actions | **U17**: ranked, grouped, says why, on every page |
 | Grid or list | Yes, in the URL | Yes, in the URL | Level |
 | Lineage | Model to dataset, on both pages | The same (C3) | Level |
@@ -623,8 +623,8 @@ today is the hub's own ground: finding one thing among many, and saying how to u
      `has:release`, typed in any box, offered as you type, and shown as the
      sidebar's chips. Hugging Face's quick search has none.
   6. **What is inside, not only names**: classes and file types (now), release
-     names and their notes, the newest commit messages. The card's own text waits
-     on card editing (parked).
+     names and their notes, the newest commit messages, and the card's own text
+     (written in `CARD.md` since 2026-12-01).
   7. **A file by its path, across every dataset** ("where is `calib-0042.wav`?").
      *Parked by the owner 2026-11-28, with its design:* paths live in each
      version's browse index, and a server keeps only its 32 most recent indexes on
@@ -700,8 +700,11 @@ someone asks); mirroring from huggingface.co (`deploy/import-tags.sh` and
 `docs/coming-from.md` bring a dataset in once, with its history); a scan of model
 files for unsafe pickles (cid does not interpret file contents, invariant 15);
 uploading and editing files in the browser (invariant 17); storage quotas and an
-admin area (dashboard administration is parked); a form to edit card metadata
-(card editing is parked, and licence and task facets wait on it).
+admin area (dashboard administration is parked). Card editing is decided
+(2026-12-01, the owner's "you manage the priority"): a `CARD.md` file in the dataset,
+committed and pushed like any other, as Hugging Face keeps a README; no form, so the
+dashboard still changes no data (invariant 17). Licence and task facets can now
+read it.
 
 Every change here keeps the budgets in `docs/dashboard.md`, section 7, passes axe in
 both themes, and works with reduced motion. Beauty never costs a budget.
@@ -852,8 +855,8 @@ Trained on your-org/datasets/person-vehicle v4.2.0.
 ### C4. After the door works
 
 - ~~A `from_pretrained` snippet on the model's page; a `load_dataset` snippet in "Use
-  this dataset"~~ (done 2026-11-20). The model's page says "Model card"; what owners
-  write in it waits on card editing, a parked decision.
+  this dataset"~~ (done 2026-11-20). The model's page says "Model card"; owners
+  write it in `CARD.md` (2026-12-01).
 - Parquet exports for annotated datasets, if JSONL proves slow to load.
 
 ## 6. Tier D: larger, each needs its own design
@@ -1000,7 +1003,7 @@ dashboard's Tokens page.
 
 ## 8. Parked, not planned
 
-Everything on `CLAUDE.md`'s "explicitly not now" list, card editing and releases from
-the dashboard, and from this round: uploads through the Hugging Face API (since
+Everything on `CLAUDE.md`'s "explicitly not now" list, editing the card and making
+releases from the dashboard, and from this round: uploads through the Hugging Face API (since
 client 1.20.0 they go through Xet with no fallback), mirroring huggingface.co, and
 model registry features (stages, approvals, serving, metrics).

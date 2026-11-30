@@ -692,6 +692,13 @@ Rules for every command:
   a path pattern (as `.cidignore`'s) and its key columns, comma-separated, e.g.
   `people.csv  id` or `events/  user_id,ts`; the last matching rule wins. It is an
   ordinary committed file, versioned with the data.
+- `CARD.md` at the top of the folder is the dataset's card (or the model's): plain
+  Markdown, each `## Heading` a field (`## Purpose`, `## How it was collected`,
+  `## License`, `## Known gaps`, or any other), the text before the first one its
+  description. Pushed or merged to main, the server reads it into the card; while
+  main has one, the API's card write refuses and names it. An annotated dataset's
+  card comes from its platform, through the API. A card change makes no git commit:
+  each release keeps the card it was made with.
 - `--json` anywhere on the line: the result as one JSON document on stdout (`diff`:
   one line per change, then a summary); errors as `{"error", "exit"}` on stderr, a
   stop on conflicts adding `"conflicts"` (each path and its decision).

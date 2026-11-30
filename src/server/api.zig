@@ -26,6 +26,7 @@ const repeat = @import("../util/repeat.zig").repeat;
 const dbx = @import("../store/db.zig");
 const parallel = @import("../util/parallel.zig");
 const blob = @import("../store/blob.zig");
+const card_mod = @import("../core/card.zig");
 const release_mod = @import("../core/release.zig");
 const git_writer = @import("../gitrepo/writer.zig");
 const auth = @import("../access/auth.zig");
@@ -2856,6 +2857,12 @@ fn push(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, d
 
     queueVersion(deps, scope, ds, last_commit_id);
     noteActivity(arena, deps, scope, caller, ds, "push", last_commit_id, .{ .branch = req.branch, .commits = req.commits.len });
+    if (eql(req.branch, "main")) card_file: {
+        for (req.commits) |commit| for (commit.changes) |ch| if (eql(ch.path, card_mod.path)) {
+            cardFromFile(arena, deps, scope, caller, ds, req.commits[req.commits.len - 1].author);
+            break :card_file;
+        };
+    }
     return json(arena, .ok, .{ .head = last_commit_id, .commits_recorded = req.commits.len });
 }
 
@@ -3765,6 +3772,7 @@ fn merge(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, 
 
     queueVersion(deps, scope, ds, &merge_id.toString());
     noteActivity(arena, deps, scope, caller, ds, "merge", req.name, .{ .changes = branch_changes.count() });
+    if (branch_changes.contains(card_mod.path)) cardFromFile(arena, deps, scope, caller, ds, actorOf(arena, deps, caller) catch "server-token");
     return json(arena, .ok, .{ .merge_commit = &merge_id.toString(), .changes = branch_changes.count() });
 }
 
@@ -3846,8 +3854,44 @@ fn cardGet(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset) H
 
 const card_max_bytes = 64 * 1024;
 
-/// Owners only (invariant 17): the route needs the maintain level.
+/// The hash of main's `CARD.md`, when main has one.
+fn cardFileHash(deps: *Deps, scope: anytype, ds: Dataset) HandleError!?[]const u8 {
+    const Row = struct {
+        pub const nilo_table = .projection;
+        op: []const u8,
+        hash: ?[]const u8,
+    };
+    const row = deps.db.rawOne(Row, scope, "SELECT op, encode(item_hash, 'hex') AS hash FROM item_revisions " ++
+        "WHERE dataset_id = $1::uuid AND branch = 'main' AND path = $2 ORDER BY rev_id DESC LIMIT 1", .{ ds.id, card_mod.path }) catch return error.Db;
+    const r = row orelse return null;
+    if (eql(r.op, "delete")) return null;
+    return r.hash;
+}
+
+/// Main's `CARD.md` changed (a push or a merge recorded it): it becomes the
+/// card, written by whoever committed it. A file that is not a card (too
+/// large, nothing in it) leaves the card as it was and says so in the log;
+/// so does a removed one. Never fails what recorded it: the commit stands.
+fn cardFromFile(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, ds: Dataset, author: []const u8) void {
+    const hash = (cardFileHash(deps, scope, ds) catch return) orelse return;
+    const key = itemKey(arena, hash) catch return;
+    const bytes = deps.s3.getHead(scope, key, card_mod.max_bytes + 1) catch return;
+    const fields = card_mod.parse(arena, bytes) catch {
+        std.log.warn("{s}: CARD.md is over 64 KB; the card stays as it was", .{ds.name});
+        return;
+    };
+    if (fields.len == 0) return;
+    const text = card_mod.toJson(arena, fields) catch return;
+    _ = deps.db.exec(scope, "INSERT INTO dataset_cards (dataset_id, body, updated_by) VALUES ($1::uuid, $2::jsonb, $3) " ++
+        "ON CONFLICT (dataset_id) DO UPDATE SET body = excluded.body, updated_by = excluded.updated_by, updated_at = now()", .{ ds.id, text, author }) catch return;
+    noteActivity(arena, deps, scope, caller, ds, "card-edit", card_mod.path, null);
+}
+
+/// Owners only (invariant 17): the route needs the maintain level. A
+/// dataset with a `CARD.md` on main takes its card from that file alone.
 fn cardPut(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, ds: Dataset, body: []const u8) HandleError!Response {
+    if ((try cardFileHash(deps, scope, ds)) != null)
+        return errorResponse(arena, .conflict, "this dataset's card is its CARD.md", "Edit CARD.md, then 'cid commit' and 'cid push' it to main.");
     if (body.len > card_max_bytes)
         return errorResponse(arena, .payload_too_large, "a card is at most 64 KB", "Shorten the card, then save it again.");
     const Body = struct { card: std.json.Value };

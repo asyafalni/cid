@@ -36,7 +36,7 @@ export function OverviewTab({
           {o.items.toLocaleString()} {o.items === 1 ? 'item' : 'items'} · {humanBytes(o.bytes)}
           {o.classes.length > 0 && <> · {o.classes.length} classes</>}
         </p>
-        <CardText name={o.name} />
+        <CardText name={o.name} kind={o.kind} />
         {/* The pinned release's own words, when its maker gave it any. */}
         {pinned && o.commits.find((c) => c.release === pinned)?.notes && (
           <p className="release-notes">
@@ -544,10 +544,20 @@ const cardFields: [string, string][] = [
   ['known_gaps', 'Known gaps'],
 ];
 
-function CardText({ name }: { name: string }) {
+function CardText({ name, kind }: { name: string; kind: Overview['kind'] }) {
   const card = useQuery({ queryKey: ['card', name], queryFn: () => getCard(name) });
   const body = card.data?.card;
-  if (!body) return null;
+  // Where a card comes from, said where it is missing: a file dataset's (or
+  // a model's) is its CARD.md; an annotated dataset's, its platform's.
+  if (!body) {
+    if (card.isPending) return null;
+    return kind === 'annotated' ? null : (
+      <p className="card-empty quiet">
+        No card yet: write a <code>CARD.md</code> at the top of the {kind === 'model' ? 'model' : 'dataset'}, with{' '}
+        <code>## Purpose</code>, <code>## License</code> and what else it needs, then <code>cid push</code> it.
+      </p>
+    );
+  }
   const known = cardFields.filter(([key]) => typeof body[key] === 'string' && body[key] !== '');
   const others = Object.keys(body)
     .filter((key) => !cardFields.some(([k]) => k === key) && typeof body[key] === 'string' && body[key] !== '' && key !== 'cover')
