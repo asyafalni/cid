@@ -1454,7 +1454,7 @@ pub fn browseIndex(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Da
     const build = index.files.forBuild(arena, deps.io) catch return error.OutOfMemory;
     const lines = try openLines(deps, build);
     defer deps.gpa.destroy(lines);
-    _ = versions.pass(deps.gpa, deps.db, scope, ds.id, commit, .{ .items = lines.items(), .annotations = lines.anns() }) catch |err| {
+    _ = versions.pass(deps.gpa, deps.db, scope, ds.id, commit, .{ .items = lines.items(), .annotations = lines.anns(), .fan_io = if (deps.offload) nilo.io() else null }) catch |err| {
         lines.discard(deps, build);
         return switch (err) {
             error.OutOfMemory => error.OutOfMemory,
@@ -3262,7 +3262,7 @@ fn tag(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, ds
 
     // The server writes the release's browse index lines in the same
     // pass as its manifest: the version is read from history once.
-    var work: release_mod.Work = .{ .gpa = deps.gpa, .io = deps.io, .dir = deps.work_dir };
+    var work: release_mod.Work = .{ .gpa = deps.gpa, .io = deps.io, .dir = deps.work_dir, .fan_io = if (deps.offload) nilo.io() else null };
     var index_files: ?browse_mod.Files = null;
     var lines: ?*Lines = null;
     // Already built (someone browsed the commit before it was released):

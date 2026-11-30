@@ -74,6 +74,9 @@ pub const Work = struct {
     /// server turns them into the release's Parquet index).
     items: ?*std.Io.Writer = null,
     annotations: ?*std.Io.Writer = null,
+    /// Where the pass processes a batch while the next is fetched
+    /// (version.Outputs.fan_io); null, one after the other.
+    fan_io: ?std.Io = null,
 };
 
 /// Tags `commit_id` as release `name`: streams the manifest to a file
@@ -109,6 +112,7 @@ pub fn create(
             .manifest = &fw.interface,
             .items = work.items,
             .annotations = work.annotations,
+            .fan_io = work.fan_io,
             .stats = true,
         }) catch |err| return mapVersion(err);
     };

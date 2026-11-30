@@ -96,6 +96,18 @@ its path across datasets, U17's last part, parked 2026-11-28).
      without them and reads the file. At 1M items, ReleaseSafe: the first
      unfiltered page 0.45 s, each one after 0.14 s, the same bytes. Filtered
      pages are as they were (a split filter 0.35 s).
+     Release headroom (2026-12-01): a 1M release had crept to 60-62 s, over the
+     60 s budget. The pass over history alternated, Postgres fetching a batch
+     while cid sat idle, then cid hashing and writing it while Postgres sat
+     idle. It now fetches the next batch while a second task takes the last
+     (a queue of two: three batches alive at most), in order, through one
+     taker. Measured at 1M items, ReleaseSafe: a release 52.6-54.5 s (history
+     pass 43 to 37 s), server peak 335-342 MB as before; `cid admin verify`,
+     which reads the old way, reproduces each release's manifest hash. Two
+     other tries were measured and dropped: building each item's lists in
+     DuckDB (its 244 MiB ceiling, and list aggregates do not spill) and
+     gathering them while streaming one path-ordered join (Postgres saved 9 s,
+     cid spent 4 s more CPU, net 0.6 s).
   5. A bug hunt in the CLI (2026-11-30, asked for by the owner before the trial):
      the everyday commands driven by hand at their edges, against a server of
      their own. A full round trip held with spaces, accents, quotes, a leading

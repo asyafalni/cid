@@ -105,6 +105,10 @@ pub const Outputs = struct {
     annotations: ?*std.Io.Writer = null,
     /// Keep the version's statistics on the commit, from the same snapshot.
     stats: bool = false,
+    /// Where batches are processed while the next is fetched: Postgres
+    /// works on batch n+1 as cid hashes and writes batch n (each was idle
+    /// while the other worked). Null runs them one after the other.
+    fan_io: ?std.Io = null,
     /// Each batch's item hashes, in path order; answering false stops the
     /// pass early (verify's presence check stops at the first missing).
     hashes: ?Visitor = null,
@@ -120,6 +124,150 @@ pub const Written = struct {
     items: u64 = 0,
     annotations: u64 = 0,
 };
+
+/// What the items cursor's batches become: the manifest's item rows, the
+/// index's item lines, the hashes for a visitor.
+const ItemSink = struct {
+    outputs: Outputs,
+    hasher: *hash.Hasher,
+    written: *Written,
+    stopped: bool = false,
+
+    fn take(self: *ItemSink, arena: std.mem.Allocator, rows: []const PassItem) Error!bool {
+        if (self.outputs.manifest) |m| {
+            var text: std.ArrayList(u8) = .empty;
+            for (rows) |r| try canonical.appendItemRow(arena, &text, .{
+                .path = r.path,
+                // A live item always has one: the schema refuses an add without it.
+                .item_id = r.item_id orelse return error.Db,
+                .hash_hex = r.hash_hex,
+                .size = @intCast(r.size_bytes),
+                .split = r.split,
+            });
+            self.hasher.update(text.items);
+            m.writeAll(text.items) catch return error.WriteFailed;
+        }
+        if (self.outputs.items) |w| for (rows) |r| {
+            w.print("{{\"path\":{f},\"hash\":\"{s}\",\"size\":{d},\"split\":{f},\"item_id\":{f},\"ext\":{f},\"classes\":{s},\"attrs\":{s},\"idents\":{s},\"authors\":{s},\"policies\":{s}}}\n", .{
+                std.json.fmt(r.path, .{}),  r.hash_hex,                   r.size_bytes,
+                std.json.fmt(r.split, .{}), std.json.fmt(r.item_id, .{}), std.json.fmt(r.ext, .{}),
+                r.classes,                  r.attrs,                      r.idents,
+                r.authors,                  r.policies,
+            }) catch return error.WriteFailed;
+        };
+        self.written.items += rows.len;
+        if (self.outputs.hashes) |v| {
+            const hashes = try arena.alloc([]const u8, rows.len);
+            for (hashes, rows) |*h, r| h.* = r.hash_hex;
+            if (!v.visit(v.ctx, hashes)) {
+                self.stopped = true;
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+/// What the annotations cursor's batches become: the manifest's annotation
+/// rows (RFC 8785 JSON) and the index's annotation lines.
+const AnnSink = struct {
+    outputs: Outputs,
+    hasher: *hash.Hasher,
+    written: *Written,
+
+    fn take(self: *AnnSink, arena: std.mem.Allocator, rows: []const PassAnn) Error!bool {
+        if (self.outputs.manifest) |m| {
+            var text: std.ArrayList(u8) = .empty;
+            for (rows) |r| canonical.appendAnnRow(arena, &text, .{
+                .item_id = r.item_id,
+                .annotation_id = r.annotation_id,
+                .kind = r.kind,
+                .class = r.class,
+                .geometry_jcs = if (r.geometry) |g| jcs.fromText(arena, g) catch return error.BadAnnotationText else null,
+                .attrs_jcs = if (r.attrs) |x| jcs.fromText(arena, x) catch return error.BadAnnotationText else null,
+                .author = r.author,
+                .policy_ver = r.policy_ver,
+            }) catch |err| return switch (err) {
+                error.BadAnnotationText => error.BadAnnotationText,
+                error.OutOfMemory => error.OutOfMemory,
+            };
+            self.hasher.update(text.items);
+            m.writeAll(text.items) catch return error.WriteFailed;
+        }
+        if (self.outputs.annotations) |w| for (rows) |r| {
+            w.print("{{\"id\":\"{s}\",\"item_id\":\"{s}\",\"kind\":{f},\"class\":{f},\"geometry\":{s},\"attrs\":{s},\"author\":{f},\"policy_ver\":{f}}}\n", .{
+                r.annotation_id,             r.item_id,
+                std.json.fmt(r.kind, .{}),   std.json.fmt(r.class, .{}),
+                r.geometry orelse "null",    r.attrs orelse "null",
+                std.json.fmt(r.author, .{}), std.json.fmt(r.policy_ver, .{}),
+            }) catch return error.WriteFailed;
+        };
+        self.written.annotations += rows.len;
+        return true;
+    }
+};
+
+/// A cursor's batches, fetched here (the transaction is this task's) and
+/// taken by `sink` on a task of its own when `fan` can run one: two
+/// batches wait at most, so memory stays three batches deep. In order,
+/// whatever the tasks: one taker, one queue. A sink that fails or says
+/// stop ends the fetching; the batches already fetched are freed.
+fn drive(comptime Row: type, gpa: std.mem.Allocator, tx: anytype, fan: ?std.Io, comptime fetch: []const u8, sink: anytype) Error!void {
+    const Fetched = struct { run: *dbx.Run, rows: []const Row };
+    const Taker = struct {
+        queue: std.Io.Queue(Fetched),
+        stop: std.atomic.Value(bool) = .init(false),
+        failure: ?Error = null,
+        gpa: std.mem.Allocator,
+        sink: @TypeOf(sink),
+
+        fn give(self: *@This(), f: Fetched) void {
+            if (!self.stop.load(.acquire)) {
+                const go_on = self.sink.take(f.run.arena(), f.rows) catch |err| blk: {
+                    self.failure = err;
+                    break :blk false;
+                };
+                if (!go_on) self.stop.store(true, .release);
+            }
+            f.run.deinit();
+            self.gpa.destroy(f.run);
+        }
+
+        fn takeAll(self: *@This(), io: std.Io) void {
+            while (self.queue.getOneUncancelable(io)) |f| self.give(f) else |_| {}
+        }
+    };
+    var buffer: [2]Fetched = undefined;
+    var taker: Taker = .{ .queue = .init(&buffer), .gpa = gpa, .sink = sink };
+    var group: std.Io.Group = .init;
+    const piped = if (fan) |io| if (group.concurrent(io, Taker.takeAll, .{ &taker, io })) |_| true else |_| false else false;
+    var fetch_failed = false;
+    while (!taker.stop.load(.acquire)) {
+        const run = try gpa.create(dbx.Run);
+        run.* = dbx.Run.init(gpa);
+        const rows = tx.raw(Row, run, fetch, .{}) catch {
+            run.deinit();
+            gpa.destroy(run);
+            fetch_failed = true;
+            break;
+        };
+        const last = rows.len < batch_rows;
+        if (piped) {
+            taker.queue.putOneUncancelable(fan.?, .{ .run = run, .rows = rows }) catch {
+                run.deinit();
+                gpa.destroy(run);
+                break;
+            };
+        } else taker.give(.{ .run = run, .rows = rows });
+        if (last) break;
+    }
+    if (piped) {
+        taker.queue.close(fan.?);
+        group.await(fan.?) catch {};
+    }
+    if (taker.failure) |err| return err;
+    if (fetch_failed) return error.Db;
+}
 
 /// The first line of a state file.
 pub fn stateHeader(w: *std.Io.Writer, commit_id: []const u8) !void {
@@ -240,78 +388,15 @@ pub fn pass(
         "coalesce(t.attrs, '[]') AS attrs, coalesce(n.idents, '[]') AS idents, " ++
         "coalesce(c.authors, '[]') AS authors, coalesce(c.policies, '[]') AS policies FROM v_live l LEFT JOIN v_classes c USING (item_id) " ++
         "LEFT JOIN v_attrs t USING (item_id) LEFT JOIN v_idents n USING (item_id) ORDER BY l.path COLLATE \"C\"", .{}) catch return error.Db;
-    while (true) {
-        var batch = dbx.Run.init(gpa);
-        defer batch.deinit();
-        const arena = batch.arena();
-        const rows = tx.raw(PassItem, &batch, "FETCH 5000 FROM pass_items", .{}) catch return error.Db;
-        if (outputs.manifest) |m| {
-            var text: std.ArrayList(u8) = .empty;
-            for (rows) |r| try canonical.appendItemRow(arena, &text, .{
-                .path = r.path,
-                // A live item always has one: the schema refuses an add without it.
-                .item_id = r.item_id orelse return error.Db,
-                .hash_hex = r.hash_hex,
-                .size = @intCast(r.size_bytes),
-                .split = r.split,
-            });
-            hasher.update(text.items);
-            m.writeAll(text.items) catch return error.WriteFailed;
-        }
-        if (outputs.items) |w| for (rows) |r| {
-            w.print("{{\"path\":{f},\"hash\":\"{s}\",\"size\":{d},\"split\":{f},\"item_id\":{f},\"ext\":{f},\"classes\":{s},\"attrs\":{s},\"idents\":{s},\"authors\":{s},\"policies\":{s}}}\n", .{
-                std.json.fmt(r.path, .{}),  r.hash_hex,                   r.size_bytes,
-                std.json.fmt(r.split, .{}), std.json.fmt(r.item_id, .{}), std.json.fmt(r.ext, .{}),
-                r.classes,                  r.attrs,                      r.idents,
-                r.authors,                  r.policies,
-            }) catch return error.WriteFailed;
-        };
-        written.items += rows.len;
-        if (outputs.hashes) |v| {
-            const hashes = try arena.alloc([]const u8, rows.len);
-            for (hashes, rows) |*h, r| h.* = r.hash_hex;
-            if (!v.visit(v.ctx, hashes)) return written;
-        }
-        if (rows.len < batch_rows) break;
-    }
+    var items_sink: ItemSink = .{ .outputs = outputs, .hasher = &hasher, .written = &written };
+    try drive(PassItem, gpa, &tx, outputs.fan_io, "FETCH 5000 FROM pass_items", &items_sink);
+    if (items_sink.stopped) return written;
 
     if (outputs.annotations != null or outputs.manifest != null) {
         _ = tx.exec(scope, "DECLARE pass_anns NO SCROLL CURSOR FOR SELECT annotation_id::text AS annotation_id, item_id::text AS item_id, " ++
             "kind, class, geometry::text AS geometry, attrs::text AS attrs, author, policy_ver FROM v_alive ORDER BY item_id, annotation_id", .{}) catch return error.Db;
-        while (true) {
-            var batch = dbx.Run.init(gpa);
-            defer batch.deinit();
-            const arena = batch.arena();
-            const rows = tx.raw(PassAnn, &batch, "FETCH 5000 FROM pass_anns", .{}) catch return error.Db;
-            if (outputs.manifest) |m| {
-                var text: std.ArrayList(u8) = .empty;
-                for (rows) |r| canonical.appendAnnRow(arena, &text, .{
-                    .item_id = r.item_id,
-                    .annotation_id = r.annotation_id,
-                    .kind = r.kind,
-                    .class = r.class,
-                    .geometry_jcs = if (r.geometry) |g| jcs.fromText(arena, g) catch return error.BadAnnotationText else null,
-                    .attrs_jcs = if (r.attrs) |x| jcs.fromText(arena, x) catch return error.BadAnnotationText else null,
-                    .author = r.author,
-                    .policy_ver = r.policy_ver,
-                }) catch |err| return switch (err) {
-                    error.BadAnnotationText => error.BadAnnotationText,
-                    error.OutOfMemory => error.OutOfMemory,
-                };
-                hasher.update(text.items);
-                m.writeAll(text.items) catch return error.WriteFailed;
-            }
-            if (outputs.annotations) |w| for (rows) |r| {
-                w.print("{{\"id\":\"{s}\",\"item_id\":\"{s}\",\"kind\":{f},\"class\":{f},\"geometry\":{s},\"attrs\":{s},\"author\":{f},\"policy_ver\":{f}}}\n", .{
-                    r.annotation_id,             r.item_id,
-                    std.json.fmt(r.kind, .{}),   std.json.fmt(r.class, .{}),
-                    r.geometry orelse "null",    r.attrs orelse "null",
-                    std.json.fmt(r.author, .{}), std.json.fmt(r.policy_ver, .{}),
-                }) catch return error.WriteFailed;
-            };
-            written.annotations += rows.len;
-            if (rows.len < batch_rows) break;
-        }
+        var anns_sink: AnnSink = .{ .outputs = outputs, .hasher = &hasher, .written = &written };
+        try drive(PassAnn, gpa, &tx, outputs.fan_io, "FETCH 5000 FROM pass_anns", &anns_sink);
     }
 
     if (outputs.stats) {

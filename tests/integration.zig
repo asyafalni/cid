@@ -3468,6 +3468,110 @@ test "item identity: re-encoding keeps annotations; identical files at two paths
     try std.testing.expectEqual(cid.state.Changes{ .deleted = 1, .ann_added = 1, .ann_changed = 1, .ann_removed = 1 }, try std.json.parseFromSliceLeaky(cid.state.Changes, arena, kept[1].changes.?, .{}));
 }
 
+test "a version read with its batches fetched and processed at once is the same, byte for byte" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+
+    var fixture: cid.db.Standalone = undefined;
+    try openFixture(&fixture);
+    defer fixture.close();
+    var fscope = cid.db.Run.init(std.testing.allocator);
+    defer fscope.deinit();
+    const db = &fixture.db;
+    _ = try runMigrations();
+    var s3c: cid.blob.Client = undefined;
+    try openBlobs(&s3c, io);
+    defer s3c.deinit();
+
+    var standalone: cid.db.Standalone = undefined;
+    try standalone.open(std.testing.allocator, conninfo);
+    defer standalone.close();
+    var scope = cid.db.Run.init(std.testing.allocator);
+    defer scope.deinit();
+    var deps: cid.api.Deps = .{ .db = &standalone.db, .s3 = &s3c, .io = io, .gpa = std.testing.allocator, .token = "test-token" };
+    var direct: DirectTransport = .{ .deps = &deps, .scope = &scope, .auth = "Bearer test-token" };
+    const remote: cid.client.remote.Remote = .{ .t = direct.transport(), .name = "test/datasets/piped", .gpa = std.testing.allocator };
+
+    _ = try db.exec(&fscope, "SET cid.maintenance = 'on'", .{});
+    inline for (.{ "git_writes", "refs", "commits", "item_revisions", "annotation_revisions", "dataset_items" }) |table| {
+        _ = try db.exec(&fscope, "DELETE FROM " ++ table ++ " WHERE dataset_id IN (SELECT dataset_id FROM datasets WHERE name = 'test/datasets/piped')", .{});
+    }
+    _ = try db.exec(&fscope, "DELETE FROM datasets WHERE name = 'test/datasets/piped'", .{});
+    _ = try db.exec(&fscope, "RESET cid.maintenance", .{});
+    _ = cid.api.handle(arena, &deps, &scope, "POST", "/v0/datasets", "Bearer test-token", "{\"name\":\"test/datasets/piped\",\"kind\":\"annotated\",\"git_url\":\"g@h:piped.git\"}");
+    const ds_id = try arena.dupeSentinel(u8, (try db.rawOne([]const u8, &fscope, "SELECT dataset_id::text FROM datasets WHERE name = 'test/datasets/piped'", .{})).?, 0);
+
+    // 6,000 items with two annotations each: more than one batch of each
+    // kind (5,000 rows), so an item's annotations straddle a batch.
+    const pix = "piped pixels";
+    var dg: [32]u8 = undefined;
+    cid.hash.Hasher.hash(pix, &dg, .{});
+    const hh = std.fmt.bytesToHex(dg, .lower);
+    try s3c.putObject(&scope, try cid.api.stagedKey(arena, ds_id, &hh), pix);
+    try remote.registerItems(arena, &.{.{ .hash = &hh, .size = pix.len }});
+    {
+        var ptx = try db.begin(&fscope, .{});
+        defer ptx.deinit();
+        try platformWrite(&ptx, &fscope, ds_id);
+        const items = try std.fmt.allocPrintSentinel(arena, "INSERT INTO item_revisions (dataset_id, branch, path, op, item_id, item_hash, split, author) " ++
+            "SELECT '{s}', 'main', 'img/' || lpad(g::text, 5, '0') || '.jpg', 'add', md5('item' || g)::uuid, decode('{s}', 'hex'), " ++
+            "CASE WHEN g % 5 = 0 THEN 'val' ELSE 'train' END, 'agent:a' FROM generate_series(1, 6000) g", .{ ds_id, &hh }, 0);
+        _ = try ptx.exec(&fscope, items, .{});
+        const anns = try std.fmt.allocPrintSentinel(arena, "INSERT INTO annotation_revisions (dataset_id, branch, annotation_id, item_id, op, kind, class, geometry, attrs, author, policy_ver) " ++
+            "SELECT '{s}', 'main', md5('ann' || g || '-' || k)::uuid, md5('item' || g)::uuid, 'create', 'box', " ++
+            "CASE WHEN k = 1 THEN 'car' ELSE 'person' END, jsonb_build_object('x', g, 'y', k, 'w', 10.5, 'h', 20), " ++
+            "jsonb_build_object('confidence', (g % 100) / 100.0, 'occluded', g % 2 = 0), 'agent:a', 'p1' " ++
+            "FROM generate_series(1, 6000) g, generate_series(1, 2) k", .{ds_id}, 0);
+        _ = try ptx.exec(&fscope, anns, .{});
+        try ptx.commit();
+    }
+    _ = try remote.commitServer(arena, "main", "6,000 items", "agent:a");
+    const commit_id = (try db.rawOne([]const u8, &fscope, "SELECT commit_id::text FROM commits WHERE dataset_id = $1::uuid ORDER BY commit_id DESC LIMIT 1", .{ds_id})).?;
+
+    var outs: [2][3]std.Io.Writer.Allocating = undefined;
+    var written: [2]cid.state.Written = undefined;
+    for (&outs, &written, [_]?std.Io{ null, io }) |*o, *w, fan| {
+        for (o) |*x| x.* = .init(std.testing.allocator);
+        w.* = try cid.state.pass(std.testing.allocator, &standalone.db, &scope, ds_id, commit_id, .{
+            .manifest = &o[0].writer,
+            .items = &o[1].writer,
+            .annotations = &o[2].writer,
+            .fan_io = fan,
+        });
+    }
+    defer for (&outs) |*o| for (o) |*x| x.deinit();
+    try std.testing.expectEqual(@as(u64, 6000), written[1].items);
+    try std.testing.expectEqual(@as(u64, 12000), written[1].annotations);
+    try std.testing.expectEqualStrings(&written[0].hash_hex.?, &written[1].hash_hex.?);
+    for (&outs[0], &outs[1]) |*one, *other| try std.testing.expectEqualStrings(one.written(), other.written());
+
+    // Gone again: the dashboard's suite, run on this database after, takes
+    // every dataset to hold under a thousand items.
+    // Every table that refers to a dataset, as the catalog names them, a few
+    // rounds over so children go before their parents.
+    _ = try db.exec(&fscope, "SET cid.maintenance = 'on'", .{});
+    inline for (.{ "item_revisions", "annotation_revisions" }) |table| {
+        _ = try db.exec(&fscope, "DELETE FROM " ++ table ++ " WHERE dataset_id = $1::uuid", .{ds_id});
+    }
+    const sweep = try std.fmt.allocPrintSentinel(arena,
+        \\DO $$ DECLARE r record; BEGIN
+        \\  FOR round IN 1..4 LOOP
+        \\    FOR r IN SELECT k.conrelid::regclass AS t, a.attname AS c FROM pg_constraint k
+        \\      JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
+        \\      WHERE k.confrelid = 'datasets'::regclass AND k.contype = 'f' LOOP
+        \\      BEGIN EXECUTE format('DELETE FROM %s WHERE %I = %L', r.t, r.c, '{s}');
+        \\      EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+        \\    END LOOP;
+        \\  END LOOP;
+        \\  DELETE FROM datasets WHERE dataset_id = '{s}';
+        \\END $$
+    , .{ ds_id, ds_id }, 0);
+    _ = try db.exec(&fscope, sweep, .{});
+    _ = try db.exec(&fscope, "RESET cid.maintenance", .{});
+}
+
 test "annotated releases: v2 manifest with JCS rows, verify catches smuggled boxes" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
