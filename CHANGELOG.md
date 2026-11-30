@@ -4,6 +4,60 @@ What each release of cid brings, newest first. A release is a tag `vX.Y.Z` on
 this repository; its binaries, for Linux and macOS on x86-64 and arm64, are on
 the release's page, and `install.sh` installs them (see the README).
 
+## v0.2.0 (2026-11-30)
+
+No schema change: a v0.1 server takes this binary as it is (`cid admin
+migrate` has nothing to do).
+
+### Changed
+
+- **`cid tag` on a branch releases that branch**, as git tags what you have
+  checked out. Before, a folder on a branch released main's head without a
+  word. It now releases the branch's commit and says so. The default release
+  (what `cid clone` gets, the card, the MCP door) is still the newest made on
+  main, so a release made on a branch is cloned only by its name.
+- **The datasets home leads with the list.** The search moved into the top bar,
+  where every other page has it, and still narrows the cards as you type (on a
+  phone, a row of its own under the bar). The sky sits at the foot of the
+  screen and draws you into its clouds as the page scrolls; with reduced motion
+  it holds still.
+
+### Fixed
+
+- **One server under many people at once.** A load test (`tests/bench/load.sh`:
+  clones, pulls, pushes and dashboard pages, all at once, every clone checked)
+  found three faults, all fixed. A page could answer 503 while another
+  version's index was being built. Many clones of a version not yet prepared
+  each built its download file. Pushes of small files took the server past its
+  512 MB budget. Under the same load the server now peaks at 156-181 MB, 242 MB
+  at three times that.
+- **A failed release could leave the server unable to build any browse index**
+  (each then waited 90 s and answered 503) until it restarted.
+- **A file with a tab or a line break in its name** made `cid status` and `cid
+  add` call `.cid/` unreadable. `add` now refuses it by name and `status` lists
+  it.
+- **`cid checkout` or `cid pull` between versions where a path is a file in one
+  and a folder in the other** stopped halfway, blaming a hash check. The old
+  shape now goes first, and a file of your own in the way is refused before
+  anything is touched.
+- **A push cut off after the server recorded it** left the folder stuck: `push`
+  said it was behind and `pull` found nothing. Such a commit now counts as
+  pushed.
+- **`cid clone` into an existing empty folder** is accepted, and `--format` on a
+  file dataset is refused instead of ignored.
+- **The server image's build** no longer fails now and then on a dependency
+  fetch, and the stack starts again after a restart when the store answers
+  late.
+
+### Faster
+
+- **A browse page with no filter at 1M items: 0.39 s to 0.14 s.** Its counts
+  are worked out once per version and kept.
+- **A page filtered to a numeric range: 0.64 s to 0.52 s.**
+- Releases are built ReleaseSafe (bounds and overflow checked; a crash names
+  the request it was handling). Measured at 1M items it costs a release about
+  15% more server CPU and nothing a person sees.
+
 ## v0.1.1 (2026-11-30)
 
 - **Fixed: v0.1.0's binaries could crash** ("Illegal instruction", exit 132)
