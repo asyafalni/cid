@@ -217,6 +217,9 @@ it has no UPDATE or DELETE grant at all. `cid admin purge` never touches revisio
 **Id functions.** `cid_rev_at(us)` builds a UUIDv7 from a Unix time in microseconds;
 `cid_rev()` is `cid_rev_at` of `clock_timestamp()`; `cid_rev_after(floor)` is a fresh id
 strictly above `floor` (the random tail is stepped when the clock has not moved);
+`cid_rev_step(base, n)` is the n-th id after `base`, its tail stepped n times (a push
+records a commit's changes a batch a statement: the first id by `cid_rev_after`, the
+rest stepped from it in the changes' order);
 `cid_rev_time(rev)` reads the millisecond inside an id, so a search for revisions
 above an id can start at that moment.
 
@@ -326,7 +329,8 @@ sealed commit. Three rules close it:
   (`clock_timestamp()`). The `cid_writer` role may insert every column **except**
   these two (column-level grants), so no writer can choose an id, whatever its own
   clock says. The server's own writes (push, merge) use `cid_rev_after(floor)`,
-  strictly above the previous id and the branch's cutoff. Cost: about 4 µs per row
+  strictly above the previous id and the branch's cutoff, and a push's batch steps
+  the rest of its ids from that one (`cid_rev_step`), in SQL, the server passing none. Cost: about 4 µs per row
   (measured: 200k rows in 2.4 s against 1.5 s with ids supplied); no trigger runs per
   row.
 - **The lock.** Every transaction that INSERTs revisions first takes

@@ -2760,7 +2760,11 @@ fn push(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, d
     // Fibers of the server's own loop when serving (its S3 and database
     // clients run on them); the given Io in tests, where no loop runs.
     const fan_io = if (deps.offload) nilo.io() else deps.io;
-    parallel.each(fan_io, admitted.count(), &AdmitJob{ .deps = deps, .ds = ds, .hashes = admitted.keys(), .sizes = admitted.values(), .outcomes = outcomes });
+    // What the database knows of each content (purged? this dataset's
+    // already?) is asked for all of them at once: asked per file, it was
+    // two round trips of the seven a new file cost.
+    const known = try knownContents(arena, deps, scope, ds, admitted.keys());
+    parallel.each(fan_io, admitted.count(), &AdmitJob{ .deps = deps, .ds = ds, .hashes = admitted.keys(), .sizes = admitted.values(), .known = known, .outcomes = outcomes });
     for (admitted.keys(), admitted.values(), outcomes) |hash, size, done| {
         const outcome = if (done) |o| o else if (try isPurged(deps.db, scope, hash)) PushCheck.purged else switch (try admit(arena, deps, scope, ds, hash, size)) {
             .admitted => PushCheck.admitted,
@@ -2814,14 +2818,8 @@ fn push(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, d
     for (req.commits) |commit| {
         if (Uuid.parse(commit.id) == error.InvalidUuid) return error.BadRequest;
         if (commit.changes.len == 0) return error.BadRequest;
-        var last_rev: []const u8 = undefined;
-        for (commit.changes) |ch| {
-            last_rev = if (eql(ch.op, "add"))
-                try insertPathRevision(&tx, scope, deps.io, ds, req.branch, rev_floor, ch.path, ch.hash, commit.author)
-            else
-                try insertDeleteRevision(&tx, scope, ds, req.branch, rev_floor, ch.path, commit.author);
-            rev_floor = last_rev;
-        }
+        const last_rev = try recordChanges(arena, &tx, scope, deps.io, ds, req.branch, rev_floor, commit.changes, commit.author);
+        rev_floor = last_rev;
 
         _ = tx.exec(
             scope,
@@ -3553,6 +3551,86 @@ fn landContents(tx: anytype, scope: anytype, ds: Dataset, hashes: []const []cons
     _ = tx.exec(scope, "INSERT INTO previews (item_hash) SELECT decode(h, 'hex') FROM unnest($1::text[]) h ON CONFLICT (item_hash) DO NOTHING", .{hashes}) catch return error.Db;
 }
 
+/// How many of a commit's changes one statement records (CLAUDE.md,
+/// batch DB work).
+const record_batch = 5_000;
+
+/// A pushed commit's changes as revisions, in their order; the last one's
+/// id, which is the commit's cutoff. A batch at a time, one statement
+/// each: one statement a file, a push of 100k files spent 70 s here in
+/// round trips. The database mints every id (invariant 3), as before:
+/// a batch's first by `cid_rev_after`, above `floor`, the rest by
+/// `cid_rev_step` from it, one per row, so they keep the changes' order
+/// and every id of a later batch or writer is above them. A path's identity is looked up among the rows
+/// already there, so a commit that names a path twice (a CLI's never
+/// does) goes a row at a time, each seeing the one before.
+fn recordChanges(
+    arena: std.mem.Allocator,
+    tx: anytype,
+    scope: anytype,
+    io: std.Io,
+    ds: Dataset,
+    branch: []const u8,
+    floor: ?[]const u8,
+    changes: []const PushChange,
+    author: []const u8,
+) HandleError![]const u8 {
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    try seen.ensureTotalCapacity(arena, @intCast(changes.len));
+    var twice = false;
+    for (changes) |ch| {
+        if (seen.fetchPutAssumeCapacity(ch.path, {}) != null) twice = true;
+    }
+    var last: ?[]const u8 = floor;
+    if (twice) {
+        for (changes) |ch| {
+            last = if (eql(ch.op, "add"))
+                try insertPathRevision(tx, scope, io, ds, branch, last, ch.path, ch.hash, author)
+            else
+                try insertDeleteRevision(tx, scope, ds, branch, last, ch.path, author);
+        }
+        return last.?;
+    }
+    var at: usize = 0;
+    while (at < changes.len) {
+        const batch = changes[at..@min(changes.len, at + record_batch)];
+        at += batch.len;
+        const ops = try arena.alloc([]const u8, batch.len);
+        const paths = try arena.alloc([]const u8, batch.len);
+        const hashes = try arena.alloc([]const u8, batch.len);
+        const ids = try arena.alloc([]const u8, batch.len);
+        for (batch, ops, paths, hashes, ids) |ch, *op, *path, *hash, *id| {
+            const add = eql(ch.op, "add");
+            op.* = if (add) "add" else "delete";
+            path.* = ch.path;
+            hash.* = if (add) ch.hash else "";
+            id.* = if (add) try arena.dupe(u8, &Uuid.now(io).toString()) else "";
+        }
+        last = (tx.rawOne(
+            []const u8,
+            scope,
+            "WITH base AS (SELECT cid_rev_after($1::uuid) AS b), " ++
+                "ch AS (SELECT * FROM unnest($4::text[], $5::text[], $6::text[], $7::text[]) WITH ORDINALITY AS t(op, path, hash, new_id, n)), " ++
+                "r AS (" ++
+                "INSERT INTO item_revisions (rev_id, dataset_id, branch, path, op, item_id, item_hash, split, author) " ++
+                "SELECT cid_rev_step(b, ch.n - 1), " ++
+                "  $2::uuid, $3, ch.path, " ++
+                "  CASE WHEN ch.op = 'delete' THEN 'delete' WHEN prev.item_id IS NULL THEN 'add' ELSE 'update' END, " ++
+                "  CASE WHEN ch.op = 'delete' THEN NULL ELSE COALESCE(prev.item_id, ch.new_id::uuid) END, " ++
+                "  CASE WHEN ch.op = 'delete' THEN NULL ELSE decode(ch.hash, 'hex') END, NULL, $8 " ++
+                "FROM ch CROSS JOIN base LEFT JOIN LATERAL (" ++
+                "  SELECT item_id FROM item_revisions " ++
+                "  WHERE dataset_id = $2::uuid AND branch IN ('main', $3) AND path = ch.path AND op <> 'delete' " ++
+                "  ORDER BY rev_id DESC LIMIT 1) prev ON ch.op <> 'delete' " ++
+                "RETURNING rev_id, item_id), " ++
+                "d AS (INSERT INTO dataset_items (item_id, dataset_id) SELECT item_id, $2::uuid FROM r WHERE item_id IS NOT NULL ON CONFLICT (item_id) DO NOTHING) " ++
+                "SELECT rev_id::text FROM r ORDER BY rev_id DESC LIMIT 1",
+            .{ last, ds.id, branch, ops, paths, hashes, ids, author },
+        ) catch return error.Db) orelse return error.Db;
+    }
+    return last orelse error.BadRequest;
+}
+
 /// One path's add revision, its content already landed (`landContents`).
 /// Item identity: a new path is a new item_id; an existing path keeps its
 /// id (on a branch, the path may live on main as of the branch start).
@@ -4051,7 +4129,40 @@ fn heldHere(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, 
     if (here == null) return false;
     const collected = deps.db.rawOne(i64, scope, collected_sql, .{hash}) catch return error.Db;
     if (collected != null) return false;
+    return bytesStored(arena, deps, scope, hash);
+}
+
+/// Whether the store has the item's bytes at its key.
+fn bytesStored(arena: std.mem.Allocator, deps: *Deps, scope: anytype, hash: []const u8) HandleError!bool {
     return (deps.s3.headObject(scope, itemKey(arena, hash) catch return error.OutOfMemory) catch return error.Storage) != null;
+}
+
+/// What the database says of one pushed content, before storage is asked.
+const Known = struct {
+    pub const nilo_table = .projection;
+    /// Purged: it can never come back (invariant 19).
+    purged: bool,
+    /// This dataset holds it, and cleanup has not collected it
+    /// (invariant 12: another dataset's holding it opens nothing).
+    held: bool,
+};
+
+/// `Known` for every hash, in their order, a batch a query.
+fn knownContents(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, hashes: []const []const u8) HandleError![]const Known {
+    const out = try arena.alloc(Known, hashes.len);
+    var at: usize = 0;
+    while (at < hashes.len) {
+        const batch = hashes[at..@min(hashes.len, at + record_batch)];
+        const rows = deps.db.raw(Known, scope, "SELECT " ++
+            "EXISTS (SELECT 1 FROM purged_items p WHERE p.item_hash = decode(t.h, 'hex')) AS purged, " ++
+            "(EXISTS (SELECT 1 FROM dataset_hashes d WHERE d.dataset_id = $1::uuid AND d.item_hash = decode(t.h, 'hex')) " ++
+            " AND NOT EXISTS (SELECT 1 FROM collected_items c WHERE c.item_hash = decode(t.h, 'hex'))) AS held " ++
+            "FROM unnest($2::text[]) WITH ORDINALITY AS t(h, n) ORDER BY t.n", .{ ds.id, batch }) catch return error.Db;
+        if (rows.len != batch.len) return error.Db;
+        @memcpy(out[at..][0..batch.len], rows);
+        at += batch.len;
+    }
+    return out;
 }
 
 const Admit = enum { admitted, missing, mismatch };
@@ -4066,16 +4177,22 @@ const AdmitJob = struct {
     ds: Dataset,
     hashes: []const []const u8,
     sizes: []const ?u64,
+    known: []const Known,
     outcomes: []?PushCheck,
 
     pub fn run(self: *const AdmitJob, arena: std.mem.Allocator, i: usize) void {
         var scope = dbx.Run.init(arena);
         const hash = self.hashes[i];
-        if (isPurged(self.deps.db, &scope, hash) catch return) {
+        if (self.known[i].purged) {
             self.outcomes[i] = .purged;
             return;
         }
-        self.outcomes[i] = switch (admit(arena, self.deps, &scope, self.ds, hash, self.sizes[i]) catch return) {
+        // Held already, and the bytes still there: nothing to land.
+        if (self.known[i].held and (bytesStored(arena, self.deps, &scope, hash) catch return)) {
+            self.outcomes[i] = .admitted;
+            return;
+        }
+        self.outcomes[i] = switch (land(arena, self.deps, &scope, self.ds, hash, self.sizes[i]) catch return) {
             .admitted => .admitted,
             .missing => .missing,
             .mismatch => .mismatch,
@@ -4177,6 +4294,12 @@ pub const small_landings_at_once = 32;
 /// running the push again sends nothing twice.
 fn admit(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, hash: []const u8, size: ?u64) HandleError!Admit {
     if (try heldHere(arena, deps, scope, ds, hash)) return .admitted;
+    return land(arena, deps, scope, ds, hash, size);
+}
+
+/// The second half of `admit`: a content this dataset does not hold (or
+/// whose bytes are gone), from its staged upload into place.
+fn land(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, hash: []const u8, size: ?u64) HandleError!Admit {
     const staged = try stagedKey(arena, ds.id, hash);
     // Whole, or in pieces when the file is larger than one (and was not
     // sent whole): the pieces stream through the hash in order, as one.

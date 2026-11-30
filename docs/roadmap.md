@@ -140,7 +140,19 @@ its path across datasets, U17's last part, parked 2026-11-28).
        out without a word, so a file trusted to stay out could be committed.
        `cid status` now names such lines and `cid add` warns (2026-12-01); the
        language itself stays the three forms.
-  6. Item 11, the staging trial, last.
+  6. A push of many small files (2026-12-01). 100k files of 60 bytes: 227 s
+     to 167 s, the server's part 145 s to 82 s. Recording a commit's changes
+     went from a statement a file to 5,000 a statement (70 s to 11 s; the ids
+     are still the database's, the batch's first by `cid_rev_after` and the
+     rest stepped from it by `cid_rev_step`, migration 0014), and what the
+     database knows of each content (purged, held here) is asked once for
+     the push. Left: checking an upload is five store round trips a file
+     (head staged, head the item, read, write, delete the staged copy), 70 s
+     at 100k, and the client's own uploads about as much; more at once gave
+     little on one SeaweedFS (8, 16, 32 workers: 13, 11, 9.5 s at 20k). The
+     next lever would be fewer round trips a file, which is invariant 2's
+     path, so a decision first.
+  7. Item 11, the staging trial, last.
 - **The first release, v0.1.0, tagged 2026-11-30.**
   `CHANGELOG.md` says what v0.1.0 holds, the security fix of 2026-11-27 among it.
   A scan of the whole history before the repo goes public found no secret: no

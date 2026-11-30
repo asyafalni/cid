@@ -5381,6 +5381,112 @@ test "a dataset's CARD.md is its card: pushed to main, it is read; the API then 
     try std.testing.expectEqual(std.http.Status.ok, written.status);
 }
 
+test "a push's changes are recorded a batch at a time: in their order, each path keeping its identity" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+
+    var fixture: cid.db.Standalone = undefined;
+    try openFixture(&fixture);
+    defer fixture.close();
+    var fscope = cid.db.Run.init(std.testing.allocator);
+    defer fscope.deinit();
+    const db = &fixture.db;
+    _ = try runMigrations();
+    var s3c: cid.blob.Client = undefined;
+    try openBlobs(&s3c, io);
+    defer s3c.deinit();
+
+    var standalone: cid.db.Standalone = undefined;
+    try standalone.open(std.testing.allocator, conninfo);
+    defer standalone.close();
+    var scope = cid.db.Run.init(std.testing.allocator);
+    defer scope.deinit();
+    var deps: cid.api.Deps = .{ .db = &standalone.db, .s3 = &s3c, .io = io, .gpa = std.testing.allocator, .token = "test-token" };
+    var direct: DirectTransport = .{ .deps = &deps, .scope = &scope, .auth = "Bearer test-token" };
+    const remote: cid.client.remote.Remote = .{ .t = direct.transport(), .name = "test/datasets/batched", .gpa = std.testing.allocator };
+    try remote.createDataset(arena, "g@h:batched.git");
+    const ds_id = (try db.rawOne([]const u8, &fscope, "SELECT dataset_id::text FROM datasets WHERE name = 'test/datasets/batched'", .{})).?;
+
+    const contents = [_][]const u8{ "batched one", "batched two, longer" };
+    var hashes: [contents.len][64]u8 = undefined;
+    for (contents, &hashes) |c, *h| {
+        var dg: [32]u8 = undefined;
+        cid.hash.Hasher.hash(c, &dg, .{});
+        h.* = std.fmt.bytesToHex(dg, .lower);
+        try s3c.putObject(&scope, try cid.api.stagedKey(arena, ds_id, h), c);
+    }
+
+    // More paths than one statement records (5,000), so the ids must keep
+    // their order across the seam between two batches as well.
+    const n = 6_003;
+    var changes: std.ArrayList(cid.client.local.Change) = .empty;
+    for (0..n) |i| try changes.append(arena, .{ .op = .add, .path = try std.fmt.allocPrint(arena, "p/{d:0>6}.txt", .{i}), .hash_hex = hashes[0], .size = contents[0].len });
+    const first = cid.uuid7.Uuid.now(io);
+    try remote.push(arena, "main", &.{.{ .id = first, .parent = null, .branch = "main", .author = "user:batch", .authored_at_ms = 1760000000000, .message = "many", .changes = changes.items }});
+
+    const where = "dataset_id = $1::uuid AND branch = 'main'";
+    try std.testing.expectEqual(@as(i64, n), (try db.rawOne(i64, &fscope, "SELECT count(*)::bigint FROM item_revisions WHERE " ++ where, .{ds_id})).?);
+    try std.testing.expectEqual(@as(i64, n), (try db.rawOne(i64, &fscope, "SELECT count(DISTINCT rev_id)::bigint FROM item_revisions WHERE " ++ where, .{ds_id})).?);
+    try std.testing.expectEqual(@as(i64, n), (try db.rawOne(i64, &fscope, "SELECT count(DISTINCT item_id)::bigint FROM item_revisions WHERE " ++ where ++ " AND op = 'add'", .{ds_id})).?);
+    // In the order they were given: the k-th id is the k-th path's.
+    try std.testing.expectEqual(@as(i64, 0), (try db.rawOne(i64, &fscope, "SELECT count(*)::bigint FROM (SELECT row_number() OVER (ORDER BY rev_id) AS by_id, " ++
+        "row_number() OVER (ORDER BY path) AS by_path FROM item_revisions WHERE " ++ where ++ ") o WHERE by_id <> by_path", .{ds_id})).?);
+    // The commit is sealed at its last revision.
+    try std.testing.expectEqual(@as(i64, 1), (try db.rawOne(i64, &fscope, "SELECT count(*)::bigint FROM commits c WHERE c.commit_id = $2::uuid AND c.cutoff_rev = " ++
+        "(SELECT rev_id FROM item_revisions WHERE " ++ where ++ " ORDER BY rev_id DESC LIMIT 1)", .{ ds_id, &first.toString() })).?);
+    try std.testing.expectEqual(@as(i64, n), (try db.rawOne(i64, &fscope, "SELECT count(*)::bigint FROM dataset_items WHERE dataset_id = $1::uuid", .{ds_id})).?);
+
+    // A second push of two commits: a change keeps the path's identity, a
+    // delete has none, a new path gets its own; a path changed in both
+    // commits is the same item throughout. Every id is above the first
+    // commit's cutoff, and the later commit's above the earlier's.
+    const kept = (try db.rawOne([]const u8, &fscope, "SELECT item_id::text FROM item_revisions WHERE " ++ where ++ " AND path = 'p/000000.txt'", .{ds_id})).?;
+    const second = cid.uuid7.Uuid.now(io);
+    const third = cid.uuid7.Uuid.now(io);
+    try remote.push(arena, "main", &.{
+        .{ .id = second, .parent = first, .branch = "main", .author = "user:batch", .authored_at_ms = 1760000001000, .message = "edit", .changes = &.{
+            .{ .op = .add, .path = "p/000000.txt", .hash_hex = hashes[1], .size = contents[1].len },
+            .{ .op = .delete, .path = "p/000001.txt", .hash_hex = undefined, .size = 0 },
+            .{ .op = .add, .path = "q/new.txt", .hash_hex = hashes[1], .size = contents[1].len },
+        } },
+        .{ .id = third, .parent = second, .branch = "main", .author = "user:batch", .authored_at_ms = 1760000002000, .message = "again", .changes = &.{
+            .{ .op = .add, .path = "p/000000.txt", .hash_hex = hashes[0], .size = contents[0].len },
+            .{ .op = .add, .path = "p/000001.txt", .hash_hex = hashes[0], .size = contents[0].len },
+        } },
+    });
+    const Row = struct {
+        pub const nilo_table = .projection;
+        path: []const u8,
+        op: []const u8,
+        item_id: ?[]const u8,
+    };
+    const later = try db.raw(Row, &fscope, "SELECT path, op, item_id::text AS item_id FROM item_revisions WHERE " ++ where ++
+        " AND rev_id > (SELECT cutoff_rev FROM commits WHERE commit_id = $2::uuid) ORDER BY rev_id", .{ ds_id, &first.toString() });
+    try std.testing.expectEqual(@as(usize, 5), later.len);
+    try std.testing.expectEqualStrings("p/000000.txt", later[0].path);
+    try std.testing.expectEqualStrings("update", later[0].op);
+    try std.testing.expectEqualStrings(kept, later[0].item_id.?);
+    try std.testing.expectEqualStrings("delete", later[1].op);
+    try std.testing.expect(later[1].item_id == null);
+    try std.testing.expectEqualStrings("q/new.txt", later[2].path);
+    try std.testing.expectEqualStrings("add", later[2].op);
+    try std.testing.expectEqualStrings("update", later[3].op);
+    try std.testing.expectEqualStrings(kept, later[3].item_id.?);
+    // A deleted path that comes back is found again by its last live row.
+    try std.testing.expectEqualStrings("p/000001.txt", later[4].path);
+    try std.testing.expectEqualStrings("update", later[4].op);
+    try std.testing.expectEqual(@as(i64, 2), (try db.rawOne(i64, &fscope, "SELECT count(*)::bigint FROM commits c WHERE c.dataset_id = $1::uuid AND c.commit_id <> $2::uuid " ++
+        "AND c.cutoff_rev > (SELECT cutoff_rev FROM commits WHERE commit_id = $2::uuid)", .{ ds_id, &first.toString() })).?);
+    try std.testing.expectEqual(@as(i64, 1), (try db.rawOne(i64, &fscope, "SELECT count(*)::bigint FROM commits a JOIN commits b ON b.parent_id = a.commit_id " ++
+        "WHERE b.commit_id = $1::uuid AND b.cutoff_rev > a.cutoff_rev", .{&third.toString()})).?);
+
+    // The state the server composes is the one these changes describe.
+    const state = try remote.state(arena, &third.toString());
+    try std.testing.expectEqual(@as(usize, n + 1), state.len);
+}
+
 test "gc: never deletes what a release or branch head holds; collected bytes can come back" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
