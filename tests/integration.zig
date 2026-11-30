@@ -3028,6 +3028,33 @@ test "annotated: the platform writes revisions, the server commits, state compos
     try std.testing.expectEqual(@as(usize, 2), b1.items[0].annotations.len);
     try std.testing.expectEqual(@as(usize, 2), b1.facets.class.len);
     try std.testing.expectEqualStrings("person", b1.classes[0].value);
+    // A page nothing narrows keeps its counts beside the index, and the
+    // next such page (any size, any cursor) answers from them: the same
+    // totals, facets and classes, with its own rows.
+    {
+        const kept_name = try std.fmt.allocPrint(arena, "{s}.{s}.counts.json", .{ c1, cid.browse.index_format });
+        const kept_text = try browse_tmp.dir.readFileAlloc(io, kept_name, arena, .limited(1 << 20));
+        try std.testing.expect(std.mem.indexOf(u8, kept_text, "\"total\":2") != null);
+        const second = try browseAt(arena, &deps, &scope, c1, "&limit=1");
+        try std.testing.expectEqual(b1.total, second.total);
+        try std.testing.expectEqual(b1.matched, second.matched);
+        try std.testing.expectEqual(@as(usize, 1), second.items.len);
+        try std.testing.expectEqualStrings(b1.next orelse "frames/0001.jpg", second.next.?);
+        try std.testing.expectEqual(b1.facets.class.len, second.facets.class.len);
+        try std.testing.expectEqualStrings(b1.classes[0].value, second.classes[0].value);
+        try std.testing.expectEqual(b1.classes[0].count, second.classes[0].count);
+        // Proof it is read, not worked out second: a kept total that could
+        // not be computed comes back as kept. A filtered page never reads it.
+        const marked = try std.mem.replaceOwned(u8, arena, kept_text, "\"total\":2", "\"total\":77");
+        try browse_tmp.dir.writeFile(io, .{ .sub_path = kept_name, .data = marked });
+        try std.testing.expectEqual(@as(u64, 77), (try browseAt(arena, &deps, &scope, c1, "")).total);
+        try std.testing.expectEqual(@as(u64, 2), (try browseAt(arena, &deps, &scope, c1, "&class=person")).total);
+        // A file that does not read as counts is worked out again, and replaced.
+        try browse_tmp.dir.writeFile(io, .{ .sub_path = kept_name, .data = "not json" });
+        try std.testing.expectEqual(@as(u64, 2), (try browseAt(arena, &deps, &scope, c1, "")).total);
+        const rewritten = try browse_tmp.dir.readFileAlloc(io, kept_name, arena, .limited(1 << 20));
+        try std.testing.expect(std.mem.indexOf(u8, rewritten, "\"total\":2") != null);
+    }
     const vehicles = try browseAt(arena, &deps, &scope, c1, "&class=vehicle&item=frames%2F0002.jpg");
     try std.testing.expectEqual(@as(u64, 1), vehicles.matched);
     try std.testing.expectEqualStrings("frames/0002.jpg", vehicles.open.?.path);

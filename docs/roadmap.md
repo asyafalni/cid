@@ -86,6 +86,13 @@ its path across datasets, U17's last part, parked 2026-11-28).
      evaluates that range again over every row. Worth taking only if that
      budget is ever missed: count the list facets against the rows `m`
      already filtered (DuckDB's `file_row_number`) when a range is asked.
+     Taken the same day, for the page every visit opens on: the counts and
+     facets of a page nothing narrows are the version's own, the same for
+     everyone, so they are worked out once and kept beside the index
+     (`<commit>.v7.counts.json`, pruned with it); the next such page runs
+     without them and reads the file. At 1M items, ReleaseSafe: the first
+     unfiltered page 0.45 s, each one after 0.14 s, the same bytes. Filtered
+     pages are as they were (a split filter 0.35 s).
   5. Item 11, the staging trial, last.
 - **The first release, v0.1.0, tagged 2026-11-30.**
   `CHANGELOG.md` says what v0.1.0 holds, the security fix of 2026-11-27 among it.

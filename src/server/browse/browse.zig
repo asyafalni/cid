@@ -148,6 +148,17 @@ pub const Answer = struct {
 
 pub const Error = error{ OutOfMemory, QueryFailed, OpenFailed, WriteFailed };
 
+/// Whether nothing narrows the query: then its counts and facets are the
+/// whole version's, the same on every page and for every visitor, and may
+/// be kept once worked out (api.browse). The cursor, the page size, an
+/// open item and a sample choose rows, never counts.
+pub fn unfiltered(q: Query) bool {
+    inline for (.{ "q", "split", "class", "type", "anns", "attr", "identity", "size", "author", "policy", "num", "num_from", "num_to", "since" }) |name| {
+        if (@field(q, name) != null) return false;
+    }
+    return true;
+}
+
 /// DuckDB threads for one browse query: two halve an unfiltered page at
 /// 1M items (0.48 s to 0.27 s); index builds keep to one.
 pub const query_threads = 2;

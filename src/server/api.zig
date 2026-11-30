@@ -1184,8 +1184,60 @@ fn browse(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, ro
     }
     var db = try duckFor(arena, deps, index.dir);
     defer db.close();
+    // The counts and facets of a page nothing narrows are the version's
+    // own: the same for every visitor, on every page of it. Worked out
+    // once and kept beside the index, they are most of such a page's cost
+    // at 1M items (0.28 of 0.39 s, 2026-11-30), and it is the page every
+    // visit to a dataset opens on.
+    const kept_path: ?[]const u8 = if (q.facets and browse_mod.unfiltered(q)) try countsPath(arena, index.files) else null;
+    if (kept_path) |path| if (readCounts(arena, deps, path)) |kept| {
+        q.facets = false;
+        var answer = try browseQuery(deps, browse_mod.queryIndex, .{ arena, &db, index.files, q });
+        answer.total = kept.total;
+        answer.matched = kept.matched;
+        answer.facets = kept.facets;
+        answer.classes = kept.classes;
+        return json(arena, .ok, try withMedia(arena, deps, scope, answer));
+    };
     const answer = try browseQuery(deps, browse_mod.queryIndex, .{ arena, &db, index.files, q });
+    if (kept_path) |path| writeCounts(arena, deps, path, .{ .total = answer.total, .matched = answer.matched, .facets = answer.facets, .classes = answer.classes });
     return json(arena, .ok, try withMedia(arena, deps, scope, answer));
+}
+
+/// What an unfiltered page says of its whole version, as kept on disk.
+const KeptCounts = struct {
+    total: u64,
+    matched: u64,
+    facets: browse_mod.Facets,
+    classes: []browse_mod.Facet,
+};
+
+/// The kept counts' file: beside the index, under its name, so it is the
+/// index format's and goes when the index is pruned (`pruneKind`).
+const counts_suffix = ".counts.json";
+
+fn countsPath(arena: std.mem.Allocator, files: browse_mod.Files) error{OutOfMemory}![]const u8 {
+    const main = ".items.parquet";
+    const stem = if (std.mem.endsWith(u8, files.items, main)) files.items[0 .. files.items.len - main.len] else files.items;
+    return std.fmt.allocPrint(arena, "{s}" ++ counts_suffix, .{stem});
+}
+
+/// The kept counts, or null: none kept yet, or a file that does not read
+/// as one (then they are worked out again and written over it).
+fn readCounts(arena: std.mem.Allocator, deps: *Deps, path: []const u8) ?KeptCounts {
+    const text = std.Io.Dir.cwd().readFileAlloc(deps.io, path, arena, .limited(4 * 1024 * 1024)) catch return null;
+    return std.json.parseFromSliceLeaky(KeptCounts, arena, text, .{ .ignore_unknown_fields = true }) catch null;
+}
+
+/// Kept for the next visitor; failing to keep them costs only their time.
+/// Written whole under a name of its own, then renamed into place: two
+/// requests may work the same counts out at once.
+fn writeCounts(arena: std.mem.Allocator, deps: *Deps, path: []const u8, counts: KeptCounts) void {
+    const text = std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(counts, .{})}) catch return;
+    const tmp = uniqueTmp(arena, deps, path) catch return;
+    const cwd = std.Io.Dir.cwd();
+    cwd.writeFile(deps.io, .{ .sub_path = tmp, .data = text }) catch return;
+    std.Io.Dir.rename(cwd, tmp, cwd, path, deps.io) catch cwd.deleteFile(deps.io, tmp) catch {};
 }
 
 /// How much a subset would take (`split=` and `class=`, each repeatable):
@@ -1579,6 +1631,9 @@ fn pruneKind(arena: std.mem.Allocator, deps: *Deps, dir_path: []const u8, compti
         const stem = old.name[0 .. old.name.len - main.len];
         const anns = std.fmt.allocPrint(arena, "{s}" ++ partner, .{stem}) catch continue;
         dir.deleteFile(deps.io, anns) catch {};
+        // An index's kept counts go with it.
+        const counts = std.fmt.allocPrint(arena, "{s}" ++ counts_suffix, .{stem}) catch continue;
+        dir.deleteFile(deps.io, counts) catch {};
     }
 }
 
