@@ -5098,6 +5098,83 @@ test "large files go up in pieces, and a push stopped mid-file carries on from t
     try std.testing.expect((try s3c.headObject(&scope, try cid.api.itemKey(arena, &forged_hash))) == null);
 }
 
+test "pieces the store lists but cannot read are dropped, and the next push sends them again" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+
+    var fixture: cid.db.Standalone = undefined;
+    try openFixture(&fixture);
+    defer fixture.close();
+    var fscope = cid.db.Run.init(std.testing.allocator);
+    defer fscope.deinit();
+    const db = &fixture.db;
+    _ = try runMigrations();
+    var s3c: cid.blob.Client = undefined;
+    try openBlobs(&s3c, io);
+    defer s3c.deinit();
+
+    var standalone: cid.db.Standalone = undefined;
+    try standalone.open(std.testing.allocator, conninfo);
+    defer standalone.close();
+    var scope = cid.db.Run.init(std.testing.allocator);
+    defer scope.deinit();
+    // 5 MiB pieces, and landing tried four times a millisecond apart.
+    var deps: cid.api.Deps = .{ .db = &standalone.db, .s3 = &s3c, .io = io, .gpa = std.testing.allocator, .token = "test-token", .piece_bytes = 5 << 20, .landing_waits_ms = &.{ 1, 1, 1 } };
+    var direct: DirectTransport = .{ .deps = &deps, .scope = &scope, .auth = "Bearer test-token" };
+    const remote: cid.client.remote.Remote = .{ .t = direct.transport(), .name = "test/datasets/lost-pieces", .gpa = std.testing.allocator };
+
+    var producer = std.testing.tmpDir(.{ .iterate = true });
+    defer producer.cleanup();
+    var cache = std.testing.tmpDir(.{});
+    defer cache.cleanup();
+    try cid.client.workspace.init(arena, io, producer.dir, "cid@test:test/datasets/lost-pieces", "git@example.invalid:lost-pieces.git");
+    try remote.createDataset(arena, "git@example.invalid:lost-pieces.git");
+
+    // A file already stored, which nothing below may touch.
+    const kept = try arena.alloc(u8, 4096);
+    io.random(kept);
+    try producer.dir.writeFile(io, .{ .sub_path = "kept.bin", .data = kept });
+    var ws = try cid.client.workspace.open(arena, io, producer.dir);
+    _ = try cid.client.workspace.add(arena, io, &ws, cache.dir, &.{"."});
+    _ = try cid.client.workspace.commit(arena, io, &ws, "a small file", "user:test");
+    _ = try cid.client.sync.push(arena, io, &ws, cache.dir, &remote);
+    var dg: [32]u8 = undefined;
+    cid.hash.Hasher.hash(kept, &dg, .{});
+    const kept_hash = std.fmt.bytesToHex(dg, .lower);
+
+    // A large file goes up whole, in pieces; then the store loses their
+    // bytes while still listing them (a share gone with their volume).
+    const big = try arena.alloc(u8, (25 << 20) / 2);
+    io.random(big);
+    cid.hash.Hasher.hash(big, &dg, .{});
+    const hash = std.fmt.bytesToHex(dg, .lower);
+    try producer.dir.writeFile(io, .{ .sub_path = "big.bin", .data = big });
+    ws = try cid.client.workspace.open(arena, io, producer.dir);
+    _ = try cid.client.workspace.add(arena, io, &ws, cache.dir, &.{"."});
+    _ = try cid.client.workspace.commit(arena, io, &ws, "a large file", "user:test");
+    const asked = try remote.checkHashes(arena, &.{&hash}, &.{big.len});
+    try std.testing.expectEqual(@as(usize, 3), asked[0].parts.?.len);
+    try cid.client.remote.uploadFromCache(arena, io, cache.dir, big.len, asked[0], null);
+    const ds_id = (try db.rawOne([]const u8, &fscope, "SELECT dataset_id::text FROM datasets WHERE name = 'test/datasets/lost-pieces'", .{})).?;
+    s3c.fail_reads_under = "uploads/";
+
+    // The push cannot land them, says to push again, and drops them: only
+    // its own pieces, nothing stored.
+    if (cid.client.sync.push(arena, io, &ws, cache.dir, &remote)) |_| return error.TestUnexpectedResult else |_| {}
+    for (1..4) |n| try std.testing.expect((try s3c.headObject(&scope, try cid.api.pieceKey(arena, ds_id, &hash, @intCast(n)))) == null);
+    try std.testing.expect((try s3c.headObject(&scope, try cid.api.itemKey(arena, &hash))) == null);
+    try std.testing.expect((try s3c.headObject(&scope, try cid.api.itemKey(arena, &kept_hash))) != null);
+
+    // The store reads again; the next push sends the pieces and finishes.
+    s3c.fail_reads_under = null;
+    const pushed = try cid.client.sync.push(arena, io, &ws, cache.dir, &remote);
+    try std.testing.expectEqual(@as(u32, 1), pushed.pushed_commits);
+    const stored = try s3c.getObjectAlloc(&scope, try cid.api.itemKey(arena, &hash));
+    try std.testing.expectEqualSlices(u8, big, stored);
+}
+
 test "gc: never deletes what a release or branch head holds; collected bytes can come back" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();

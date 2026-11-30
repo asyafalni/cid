@@ -65,6 +65,10 @@ pub const Client = struct {
     multipart_threshold: u64,
     /// Holds a file below the multipart threshold while it goes up.
     gpa: std.mem.Allocator,
+    /// Tests only: ranged reads of keys under this prefix fail as a store
+    /// that lists an object but lost its bytes does (a 5xx), which nothing
+    /// else reproduces on demand. Never set outside a test.
+    fail_reads_under: ?[]const u8 = null,
 
     /// Out-pointer init, because `items` keeps a pointer to `store`:
     /// a Client that moved after `open` would dangle.
@@ -173,6 +177,7 @@ pub const Client = struct {
 
     /// Bytes `from` to `to` (inclusive) of an object into `w`, and how many.
     pub fn streamRangeTo(self: *Client, scope: anytype, key: []const u8, from: u64, to: u64, w: *std.Io.Writer) Error!u64 {
+        if (self.fail_reads_under) |prefix| if (std.mem.startsWith(u8, key, prefix)) return error.Unavailable;
         var reading: Items.Reading = .{ .range = .{ .from = from, .to = to } };
         try self.items.stream(scope, key, &reading);
         defer reading.close();

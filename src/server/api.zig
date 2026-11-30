@@ -88,6 +88,9 @@ pub const Deps = struct {
     /// presigned PUT, so no file is too large and a push that stops picks
     /// up at the first missing piece (tests lower it).
     piece_bytes: u64 = 64 * 1024 * 1024,
+    /// The waits between tries at landing an upload (admit); tests shorten
+    /// them.
+    landing_waits_ms: []const u32 = &landing_waits_ms,
     /// One row diff at a time, server-wide: DuckDB work never scales with
     /// requests (each answer is cached, so this is rarely contended).
     rowdiff_busy: std.atomic.Value(bool) = .init(false),
@@ -4215,7 +4218,7 @@ fn admit(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, has
             .verified => if (!put_failed) break,
             .failed, .reading => {},
         }
-        if (tries == landing_waits_ms.len) {
+        if (tries == deps.landing_waits_ms.len) {
             // The staged bytes themselves would not read back, every try:
             // the store lists them but lost them (a share gone in the
             // middle of the push took the volume they were on). They are
@@ -4228,8 +4231,8 @@ fn admit(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, has
             }
             return error.Storage;
         }
-        std.log.scoped(.push).warn("the store failed while landing {s}; trying again in {d} s", .{ hash[0..12], landing_waits_ms[tries] / 1000 });
-        std.Io.sleep(deps.io, .fromMilliseconds(landing_waits_ms[tries]), .awake) catch {};
+        std.log.scoped(.push).warn("the store failed while landing {s}; trying again in {d} s", .{ hash[0..12], deps.landing_waits_ms[tries] / 1000 });
+        std.Io.sleep(deps.io, .fromMilliseconds(deps.landing_waits_ms[tries]), .awake) catch {};
     }
     verdict = true;
     // Verified bytes are back in storage: whatever cleanup took returns.
