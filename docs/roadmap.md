@@ -33,7 +33,13 @@ its path across datasets, U17's last part, parked 2026-11-28).
   repository stays at `github.com/asyafalni/cid`; the history keeps its authors;
   `CLAUDE.md` and the docs speak of an annotation platform and an AI judgment
   service generically (the word is defined in `CLAUDE.md`'s table), naming none of
-  ours. v0.1.0 was tagged the same day.
+  ours. v0.1.0 was tagged the same day, and replaced the same day by v0.1.1:
+  installed from GitHub as a stranger would, v0.1.0's Linux binary died at its
+  first clone ("Illegal instruction"), built for the build machine's own
+  processor. Releases, CI's platform builds and the server image now name their
+  processor floor (x86-64 v2, any arm64), and each Linux release build is run on
+  an emulated old processor before it is published. v0.1.1 installs from GitHub
+  and clones, pulls and diffs on the machine v0.1.0 crashed on.
 - **Done:** all of Tier A; Tier B except the rest of B6; the Hugging Face door (C1),
   models (C2) and lineage (C3); the first half of U1. The toolchain is Zig 0.17.1
   with nilo v0.8.0. U1 and U2 are done too: every page photographed in both themes at

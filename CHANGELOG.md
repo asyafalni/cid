@@ -4,7 +4,7 @@ What each release of cid brings, newest first. A release is a tag `vX.Y.Z` on
 this repository; its binaries, for Linux and macOS on x86-64 and arm64, are on
 the release's page, and `install.sh` installs them (see the README).
 
-## v0.1.1 (not tagged yet)
+## v0.1.1 (2026-11-30)
 
 - **Fixed: v0.1.0's binaries could crash** ("Illegal instruction", exit 132)
   on any processor but the one GitHub built them on: they were built for that
