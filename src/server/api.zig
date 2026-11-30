@@ -4215,7 +4215,19 @@ fn admit(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, has
             .verified => if (!put_failed) break,
             .failed, .reading => {},
         }
-        if (tries == landing_waits_ms.len) return error.Storage;
+        if (tries == landing_waits_ms.len) {
+            // The staged bytes themselves would not read back, every try:
+            // the store lists them but lost them (a share gone in the
+            // middle of the push took the volume they were on). They are
+            // dropped, so the client's next check finds them missing and
+            // sends them again; nothing else would ever finish this push.
+            if (source.outcome == .failed) {
+                std.log.scoped(.push).warn("the upload of {s} would not read back from the store; dropped, to be sent again", .{hash[0..12]});
+                for (pieces) |k| deps.s3.deleteObject(scope, k) catch {};
+                return .missing;
+            }
+            return error.Storage;
+        }
         std.log.scoped(.push).warn("the store failed while landing {s}; trying again in {d} s", .{ hash[0..12], landing_waits_ms[tries] / 1000 });
         std.Io.sleep(deps.io, .fromMilliseconds(landing_waits_ms[tries]), .awake) catch {};
     }

@@ -4,10 +4,21 @@ What each release of cid brings, newest first. A release is a tag `vX.Y.Z` on
 this repository; its binaries, for Linux and macOS on x86-64 and arm64, are on
 the release's page, and `install.sh` installs them (see the README).
 
-## v0.2.0 (2026-11-30)
+## v0.2.1 (2026-12-01)
 
 No schema change: a v0.1 server takes this binary as it is (`cid admin
 migrate` has nothing to do).
+
+The tag v0.2.0 exists, on the commit before this one, with no release: it was
+pushed before its last check finished, and that check found the fault below.
+Releases never move, so the fix is v0.2.1.
+
+- **Fixed: a push cut off by a lost share could never finish.** When the file
+  store came back listing a large file's uploaded pieces but had lost them with
+  the share, every `cid push` after it failed. Now, once those pieces have
+  failed to read back on every try (about 20 s), the server drops them and the
+  next `cid push` sends them again. A store that is down longer than that
+  costs a re-upload, never data.
 
 ### Changed
 
