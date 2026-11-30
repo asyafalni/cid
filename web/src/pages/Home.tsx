@@ -378,12 +378,40 @@ export function Home() {
   );
 }
 
-/** The sky along the foot of the page: the clouds drifting, the airship
- *  small among them. The list takes the room above. */
+/** The sky at the foot of the screen, flown into as the page scrolls: how
+ *  far down, 0 to 1, is `--rise`, which the clouds and the airship follow
+ *  (app.css, .home-sky). Written once a frame at most, as a style on the
+ *  element, so scrolling never re-renders the page. */
 export function HomeSky() {
+  const sky = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = sky.current;
+    if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const room = document.documentElement.scrollHeight - window.innerHeight;
+      const rise = room > 0 ? Math.min(1, Math.max(0, window.scrollY / room)) : 0;
+      el.style.setProperty('--rise', rise.toFixed(3));
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
   return (
-    <div className="home-sky sky-band" aria-hidden="true">
-      <div className="sky-clouds" />
+    <div className="home-sky" ref={sky} aria-hidden="true">
+      <div className="home-sky-air" />
+      <div className="home-cloud home-cloud--far" />
+      <div className="home-cloud home-cloud--mid" />
+      <div className="home-cloud home-cloud--near" />
       <Airship className="home-airship" />
     </div>
   );

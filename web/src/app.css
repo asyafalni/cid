@@ -2149,15 +2149,28 @@
   color: var(--warn);
 }
 
-/* --- home: the fleet first, the sky along the foot of the screen --- */
+/* --- home: the fleet first, the sky at the foot of the screen --- */
 
-/* The page fills the screen at least, so its sky sits at the bottom of it
-   whatever the list's length; the footer is below the fold. */
+/* The page sits above its sky (fixed at the foot of the screen, below),
+   and leaves room at its end so the last of it clears the clouds. */
 .home {
-  display: flex;
-  flex-direction: column;
-  min-height: calc(100dvh - var(--topbar-h) - var(--space-8));
-  margin-bottom: calc(-1 * var(--space-16));
+  position: relative;
+  padding-bottom: 9rem;
+}
+
+.home > :not(.home-sky) {
+  position: relative;
+  z-index: 1;
+}
+
+.shell:has(.home-sky) .footer {
+  position: relative;
+  z-index: 1;
+  border-top: 0;
+  color: var(--on-sky);
+  text-shadow:
+    0 0 3px var(--sky-1),
+    0 0 8px var(--sky-1);
 }
 
 .home-head {
@@ -2216,27 +2229,74 @@
   outline: none;
 }
 
-/* The sky: a low band at the foot of the page, the airship small in it. */
+/* The sky: fixed at the foot of the screen, so it is there from the first
+   look. Scrolling down flies into it: `--rise` goes 0 to 1 (Home.tsx,
+   HomeSky), the clouds grow, a nearer bank comes out of the haze, the sky
+   climbs a little and the airship draws closer. Only transforms, opacity
+   and a mask change, so it stays smooth; with reduced motion it holds
+   still at 0. */
 .home-sky {
-  position: relative;
+  --rise: 0;
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 0;
+  height: 20rem;
   overflow: hidden;
-  flex: none;
-  height: 7rem;
-  margin-top: auto;
-  padding-top: var(--space-8);
+  pointer-events: none;
+}
+
+.home-sky-air {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, var(--sky-1), var(--sky-2) 55%, var(--sky-3));
+  mask-image: linear-gradient(to top, #000 calc(3rem + var(--rise) * 5rem), transparent calc(8rem + var(--rise) * 11rem));
+}
+
+.home-cloud {
+  position: absolute;
+  inset: auto -20% 0;
+  background: var(--on-sky);
+  transform-origin: 50% 100%;
+  animation: cloud-drift 180s linear infinite;
+  will-change: transform, opacity;
+}
+
+/* Far: small and faint, always there. */
+.home-cloud--far {
+  height: 6rem;
+  opacity: calc(0.1 + var(--rise) * 0.04);
+  mask: url('/clouds.svg') repeat-x 0 100% / 27rem 6rem;
+  transform: scale(calc(1 + var(--rise) * 0.35));
+  animation-duration: 260s;
+}
+
+/* Middle: the bank the page has always had. */
+.home-cloud--mid {
+  height: 10rem;
+  opacity: calc(0.14 + var(--rise) * 0.04);
+  mask: url('/clouds.svg') repeat-x 12rem 100% / 45rem 10rem;
+  transform: scale(calc(1 + var(--rise) * 0.6));
+}
+
+/* Near: out of the haze as you fly in, the largest. */
+.home-cloud--near {
+  height: 15rem;
+  opacity: calc(var(--rise) * 0.2);
+  mask: url('/clouds.svg') repeat-x 30rem 100% / 68rem 15rem;
+  transform: translateY(calc((1 - var(--rise)) * 4rem)) scale(calc(0.8 + var(--rise) * 0.5));
+  animation-duration: 120s;
 }
 
 .home-airship {
   position: absolute;
   right: max(var(--gutter), calc((100% - var(--measure)) / 2));
-  bottom: 2.25rem;
+  bottom: 3rem;
   width: 6.5rem;
   color: var(--on-sky);
   opacity: 0.85;
-}
-
-.home-body {
-  margin-bottom: var(--space-12);
+  transform-origin: 100% 100%;
+  transform: translate(calc(var(--rise) * -6rem), calc(var(--rise) * -5rem)) scale(calc(1 + var(--rise) * 0.6));
+  will-change: transform;
 }
 
 /* A cloud bank at a fixed size, repeated across the sky; it drifts one
