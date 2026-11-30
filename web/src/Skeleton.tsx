@@ -1,4 +1,3 @@
-import { Airship } from './Airship';
 
 // Placeholders in a page's own shape (docs/roadmap.md, U3: no blank waits):
 // what is coming takes its room before it arrives, so nothing jumps when
@@ -12,17 +11,8 @@ export function Bar({ width = '100%', height = '0.9rem' }: { width?: string; hei
 export function HomeSkeleton() {
   return (
     <div className="home" aria-busy="true">
-      <header className="home-hero sky-band">
-        <div className="sky-clouds" aria-hidden="true" />
-        <Airship className="home-airship" />
-        <div className="home-hero-inner">
-          <h1>Datasets</h1>
-          <p className="home-count">
-            <Bar width="12rem" />
-          </p>
-          <input type="search" className="home-search" placeholder="Search datasets" aria-label="Search datasets" disabled />
-          <p className="home-hint">Names and descriptions, classes, file types, owners and releases, in any order; a typo is forgiven. Narrow with kind: type: class: owner: group: health:</p>
-        </div>
+      <header className="home-head">
+        <h1>Datasets</h1>
       </header>
       <div className="home-body">
         {/* The sidebar's room, so the cards do not move when it comes. */}

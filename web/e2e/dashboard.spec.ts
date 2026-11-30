@@ -2152,6 +2152,9 @@ test('the keyboard moves through items, searches, and lists its shortcuts', asyn
   await expect(page.getByRole('row', { name: /rows\/0120\.txt/ })).toBeVisible();
   await page.keyboard.press('j');
   await expect(page.getByRole('button', { name: /Show more/ })).toHaveCount(0);
+  // A j at the page's edge fetches the next rows, and may land before they
+  // do: once they are there, press again only if it did not move.
+  await expect(page.getByRole('row', { name: /rows\/0121\.txt/ })).toBeAttached();
   if (at('0120').test(page.url())) await page.keyboard.press('j');
   await expect(page).toHaveURL(at('0121'));
 });

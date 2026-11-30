@@ -164,8 +164,7 @@
 .deck > :not(.dataset, .home),
 .dataset > :not(.dataset-head),
 .dataset-head-inner,
-.home > :not(.home-hero),
-.home-hero-inner {
+.home > :not(.home-sky) {
   width: min(100% - 2 * var(--gutter), var(--measure));
   margin-left: max(var(--gutter), calc((100% - var(--measure)) / 2));
 }
@@ -466,6 +465,24 @@
   .topbar-search-words,
   .topbar-search-key {
     display: none;
+  }
+
+  /* The home's search is typed into where it is: on a phone it takes a
+     row of its own under the bar, the width of the screen. */
+  .topbar:has(.topbar-search--home) {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: var(--space-2);
+    padding-block: var(--space-2);
+  }
+
+  .topbar-search.topbar-search--home {
+    order: 10;
+    flex: 1 0 100%;
+    width: auto;
+    height: 2.25rem;
+    padding: 0 var(--space-3);
+    justify-content: flex-start;
   }
 
   .account-name {
@@ -2132,47 +2149,63 @@
   color: var(--warn);
 }
 
-/* --- home: the sky with the search in it, then the fleet --- */
+/* --- home: the fleet first, the sky along the foot of the screen --- */
 
-.home-hero {
-  position: relative;
-  overflow: hidden;
-  margin-top: calc(-1 * var(--space-8));
+/* The page fills the screen at least, so its sky sits at the bottom of it
+   whatever the list's length; the footer is below the fold. */
+.home {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - var(--topbar-h) - var(--space-8));
+  margin-bottom: calc(-1 * var(--space-16));
+}
+
+.home-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
   margin-bottom: var(--space-6);
-  padding: var(--space-12) 0;
-  color: var(--on-sky);
 }
 
-.home-hero-inner {
-  position: relative;
-}
-
-.home-hero h1 {
-  font-size: 2.75rem;
-  line-height: 1.1;
+.home-head h1 {
+  font-size: 1.75rem;
+  line-height: 1.2;
   font-weight: 600;
-  color: var(--on-sky);
 }
 
 .home-count {
-  margin: var(--space-2) 0 var(--space-6);
-  color: var(--on-sky-muted);
+  margin: 0;
+  color: var(--text-muted);
 }
 
-/* Glass over sky: the one translucent panel, with a luminous top edge. */
+/* The home's search, in the top bar where other pages have their way into
+   search: the same chip, with a real input in it. */
+.topbar-slot:empty {
+  display: none;
+}
+
+.topbar-slot {
+  display: contents;
+}
+
+.topbar-search--home {
+  flex-basis: 28rem;
+}
+
+.topbar-search--home:focus-within {
+  border-color: color-mix(in srgb, var(--aether) 55%, var(--line));
+  box-shadow: var(--focus-ring);
+}
+
 .home-search {
-  display: block;
-  width: min(100%, 36rem);
-  height: 3rem;
-  padding: 0 var(--space-4);
-  font: inherit;
-  font-size: 1rem;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--text);
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  border: 1px solid color-mix(in srgb, var(--on-sky) 25%, transparent);
-  border-top-color: color-mix(in srgb, var(--aether) 55%, transparent);
-  border-radius: var(--radius-panel);
-  backdrop-filter: blur(6px);
+  font: inherit;
 }
 
 .home-search::placeholder {
@@ -2181,23 +2214,29 @@
 
 .home-search:focus-visible {
   outline: none;
-  box-shadow: var(--focus-ring);
 }
 
-.home-hint {
-  margin: var(--space-2) 0 0;
-  font-size: 0.8125rem;
-  color: var(--on-sky-muted);
+/* The sky: a low band at the foot of the page, the airship small in it. */
+.home-sky {
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  height: 7rem;
+  margin-top: auto;
+  padding-top: var(--space-8);
 }
 
 .home-airship {
   position: absolute;
   right: max(var(--gutter), calc((100% - var(--measure)) / 2));
-  top: 50%;
-  width: 18rem;
-  transform: translateY(-50%);
+  bottom: 2.25rem;
+  width: 6.5rem;
   color: var(--on-sky);
-  opacity: 0.9;
+  opacity: 0.85;
+}
+
+.home-body {
+  margin-bottom: var(--space-12);
 }
 
 /* A cloud bank at a fixed size, repeated across the sky; it drifts one
@@ -2348,16 +2387,8 @@
 }
 
 @media (max-width: 640px) {
-  .home-hero {
-    padding: var(--space-8) 0;
-  }
-
-  .home-hero h1 {
-    font-size: 2rem;
-  }
-
   .home-airship {
-    display: none;
+    width: 5rem;
   }
 
   .ds-cards {
@@ -2830,7 +2861,6 @@ button.tick-mark:hover {
 /* Small text set over the drifting clouds keeps a soft halo in the sky's
    own top colour (which the sky's text colour is chosen against, in both
    themes), so a cloud passing behind it never thins it out. */
-.home-hint,
 .dataset-head .tape-legend,
 .dataset-head .dataset-meta {
   text-shadow:

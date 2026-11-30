@@ -5,12 +5,14 @@ import { clearToken, getMe } from './api';
 import { applyTheme, storedTheme, type Theme } from './theme';
 import { AirshipMark } from './Airship';
 import { Search } from './SearchDialog';
+import { TopbarSlot } from './topbar';
 
 // The shell: a top bar (wordmark, search, theme, account), the deck, and
 // a footer carrying the tagline. The sign-in page gets the whole viewport
 // to itself.
 export function Shell() {
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const me = useQuery({ queryKey: ['me'], queryFn: getMe, enabled: path !== '/signin' });
   if (path === '/signin') return <Outlet />;
 
@@ -21,10 +23,11 @@ export function Shell() {
           <AirshipMark className="wordmark-logo" />
           cid
         </Link>
-        {/* The way into search, on every page but the home (which has its
-            own, larger search that filters its cards); the dialog itself
-            opens anywhere with Ctrl K. */}
+        {/* The way into search, on every page but the home, whose own
+            search (it filters the cards as you type) takes this place in
+            the bar; the dialog itself opens anywhere with Ctrl K. */}
         <Search />
+        <div className="topbar-slot" ref={setSlot} />
         <div className="topbar-end">
           <ThemeSwitch />
           {me.data && (
@@ -57,7 +60,9 @@ export function Shell() {
         </div>
       </header>
       <main className="deck">
-        <Outlet />
+        <TopbarSlot.Provider value={slot}>
+          <Outlet />
+        </TopbarSlot.Provider>
       </main>
       <footer className="footer">cid · Controlled Iterative Datasets</footer>
     </div>

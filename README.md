@@ -79,11 +79,13 @@ loads into a fresh server: run it and you are looking at the same pages. Its str
 photos are from Open Images, CC BY 2.0; [the credits](deploy/compose/demo/CREDITS.md)
 name each author.
 
-**Every dataset on the server**, led by its own previews (type tiles for data that is not visual).
+**Every dataset on the server**, led by its own previews (type tiles for data that is not visual),
+with filters by kind, modality, file type and health beside them, and a search in the top bar
+that narrows the cards as you type.
 
 | Night flight | Daybreak |
 |---|---|
-| ![The datasets home in the dark theme: a sky with the search, then dataset cards](docs/screenshots/home-night.png) | ![The datasets home in the light theme](docs/screenshots/home-daybreak.png) |
+| ![The datasets home in the dark theme: the search in the top bar, filters down the side, dataset cards](docs/screenshots/home-night.png) | ![The datasets home in the light theme](docs/screenshots/home-daybreak.png) |
 
 **A dataset:** its owners and releases in the header, a look inside, and the exact `cid clone`
 command for any format or subset.

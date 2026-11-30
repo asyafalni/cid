@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { ApiError, getMe, getMosaics, kindLabel, listDatasets, setStar, type DatasetSummary } from '../api';
@@ -16,6 +17,7 @@ import { lift, search as findAll } from '../search';
 import { Icon } from '../icons';
 import { TypeIcon } from '../TypeTile';
 import { Welcome } from '../Welcome';
+import { useTopbarSlot } from '../topbar';
 
 // Datasets home (docs/dashboard.md §4.1): the fleet. A sky with the search
 // in it, then a card per dataset, led by a mosaic of real previews (or type
@@ -87,6 +89,8 @@ export function Home() {
 
   // `/` goes to the search and `f` to the first filter, as in Browse.
   const searchRef = useRef<HTMLInputElement>(null);
+  // Where the search goes: the top bar's place for it.
+  const topbarSlot = useTopbarSlot();
   // A link that came with filter words in its search (the top bar's box
   // sends them as typed): they become the sidebar's filters here too,
   // unless someone is typing in the box right now.
@@ -200,30 +204,38 @@ export function Home() {
       </button>
     );
 
+  // The search sits in the top bar, where every other page has its way
+  // into search; it filters these cards as it is typed in.
+  const searchBox = (
+    <label className="topbar-search topbar-search--home">
+      <Icon name="search" />
+      <input
+        type="search"
+        className="home-search"
+        onFocus={() => setSearching(true)}
+        placeholder="Search datasets, classes, types…"
+        aria-label="Search datasets"
+        title="Names, descriptions, classes, file types, owners and releases; narrow with kind: type: class: owner: group: health:"
+        ref={searchRef}
+        value={typed}
+        onChange={(e) => setTyped(e.target.value)}
+      />
+      <kbd className="topbar-search-key" aria-hidden="true">
+        /
+      </kbd>
+    </label>
+  );
+
   return (
     <div className="home">
-      <header className="home-hero sky-band">
-        <div className="sky-clouds" aria-hidden="true" />
-        <Airship className="home-airship" />
-        <div className="home-hero-inner">
-          <h1>Datasets</h1>
+      {topbarSlot && createPortal(searchBox, topbarSlot)}
+      <header className="home-head">
+        <h1>Datasets</h1>
+        {filtered && (
           <p className="home-count" aria-live="polite">
-            {filtered
-              ? `${every.length} of ${datasets.length} datasets`
-              : `${datasets.length} ${datasets.length === 1 ? 'dataset' : 'datasets'} on this server`}
+            {every.length} of {datasets.length}
           </p>
-          <input
-            type="search"
-            className="home-search"
-            onFocus={() => setSearching(true)}
-            placeholder="Search datasets"
-            aria-label="Search datasets"
-            ref={searchRef}
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-          />
-          <p className="home-hint">Names and descriptions, classes, file types, owners and releases, in any order; a typo is forgiven. Narrow with kind: type: class: owner: group: health:</p>
-        </div>
+        )}
       </header>
 
       <div className="home-body">
@@ -361,6 +373,18 @@ export function Home() {
           )}
         </div>
       </div>
+      <HomeSky />
+    </div>
+  );
+}
+
+/** The sky along the foot of the page: the clouds drifting, the airship
+ *  small among them. The list takes the room above. */
+export function HomeSky() {
+  return (
+    <div className="home-sky sky-band" aria-hidden="true">
+      <div className="sky-clouds" />
+      <Airship className="home-airship" />
     </div>
   );
 }
