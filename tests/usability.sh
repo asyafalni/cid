@@ -143,6 +143,18 @@ case "$("$CID" status 2>&1)" in
     *) say "FAIL: status does not list a file whose name holds a tab"; say "     got: $("$CID" status 2>&1)"; fails=$((fails+1)) ;;
 esac
 rm "$odd"
+# A .cidignore line of gitignore's wider language leaves nothing out here:
+# status names it and add warns, rather than let it be trusted in silence.
+printf '.cidignore\n**/cache\n!keep.txt\n' > .cidignore
+case "$("$CID" status 2>&1)" in
+    *'rule      **/cache'*'rule      !keep.txt'*) say "ok: status names the .cidignore lines cid does not know" ;;
+    *) say "FAIL: status does not name unknown .cidignore lines"; say "     got: $("$CID" status 2>&1)"; fails=$((fails+1)) ;;
+esac
+case "$("$CID" add . 2>&1)" in
+    *"warning: .cidignore has 2 lines cid does not know"*"cid status"*"Staged"*) say "ok: add warns of them, with the next command, and still stages" ;;
+    *) say "FAIL: add does not warn of unknown .cidignore lines"; fails=$((fails+1)) ;;
+esac
+rm .cidignore
 expect_ok   "add ."   "$CID" add .
 expect_hint "commit without a message"        "$CID" commit
 expect_ok   "commit"  "$CID" commit -m "first"

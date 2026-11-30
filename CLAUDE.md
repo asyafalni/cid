@@ -685,7 +685,9 @@ Admins: `cid admin setup|migrate|verify|gc|purge|serve|previews|sync-gitlab|git|
 Rules for every command:
 - Inside a cloned folder the dataset is implied; outside, it is the first argument.
 - `.cidignore` excludes files from `cid add`: a small subset of `.gitignore` (exact
-  paths, `dir/`, `*.ext`, `#` comments).
+  paths, `dir/`, `*.ext`, `#` comments). A line of gitignore's wider language
+  (`!keep`, `/build/`, `**/x`) leaves nothing out: `cid status` names it and
+  `cid add` warns, so it is never trusted in silence.
 - `.cidkeys` names each table's key, so a row diff pairs rows by it: one rule a line,
   a path pattern (as `.cidignore`'s) and its key columns, comma-separated, e.g.
   `people.csv  id` or `events/  user_id,ts`; the last matching rule wins. It is an

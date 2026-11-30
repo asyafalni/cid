@@ -123,9 +123,11 @@ its path across datasets, U17's last part, parked 2026-11-28).
        the newest release, that default (the CLI's, the dashboard card's and
        the MCP door's) is now the newest release made on `main`, so a draft is
        cloned by its name and never handed out unasked.
-     Seen and left: `.cidignore` knows exact paths, `dir/` and `*.ext` only, and
-     a line it does not know (`!keep`, `/build/`, `**/x`) is ignored without a
-     word; worth a line in `cid status` if anyone trips on it.
+     - `.cidignore` knows exact paths, `dir/` and `*.ext` only, and a line of
+       gitignore's wider language (`!keep`, `/build/`, `**/x`) left nothing
+       out without a word, so a file trusted to stay out could be committed.
+       `cid status` now names such lines and `cid add` warns (2026-12-01); the
+       language itself stays the three forms.
   6. Item 11, the staging trial, last.
 - **The first release, v0.1.0, tagged 2026-11-30.**
   `CHANGELOG.md` says what v0.1.0 holds, the security fix of 2026-11-27 among it.

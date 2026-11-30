@@ -15,6 +15,26 @@ pub fn matches(pattern: []const u8, path: []const u8) bool {
     return false;
 }
 
+/// Whether a line is one of the three forms above. A line of
+/// `.gitignore`'s wider language (`!keep`, `/build/`, `**/tmp`, `data*`)
+/// matches nothing here, so it is said to its writer (`cid status`,
+/// `cid add`) rather than left to leave nothing out in silence.
+pub fn known(pattern: []const u8) bool {
+    if (pattern.len == 0 or pattern[0] == '!' or pattern[0] == '/') return false;
+    if (std.mem.startsWith(u8, pattern, "*.")) {
+        const ext = pattern[2..];
+        return ext.len > 0 and std.mem.indexOfAny(u8, ext, "*/") == null;
+    }
+    return std.mem.indexOfScalar(u8, pattern, '*') == null;
+}
+
+test "the lines cid knows, and gitignore's it does not" {
+    for ([_][]const u8{ "people.csv", "data/", "data/raw/", "*.tmp", "*.tar.gz", ".cidignore", "notes [1]?.txt" }) |p|
+        try std.testing.expect(known(p));
+    for ([_][]const u8{ "!keep.txt", "/build/", "**/tmp", "data*", "*.tmp*", "*", "*.", "logs/*.txt", "*.d/x" }) |p|
+        try std.testing.expect(!known(p));
+}
+
 test "exact paths, folders and extensions" {
     try std.testing.expect(matches("people.csv", "people.csv"));
     try std.testing.expect(!matches("people.csv", "data/people.csv"));

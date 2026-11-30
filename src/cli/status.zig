@@ -52,8 +52,10 @@ fn print(out: *std.Io.Writer, st: workspace.Status) !void {
         try out.writeAll("nothing to commit, working folder clean\n");
         try printLinks(out, st);
         try printUnnamed(out, st);
+        try printUnknownRules(out, st);
         return;
     }
+    defer printUnknownRules(out, st) catch {};
     defer printUnnamed(out, st) catch {};
     defer printLinks(out, st) catch {};
 
@@ -89,6 +91,15 @@ fn printUnnamed(out: *std.Io.Writer, st: workspace.Status) !void {
     try out.writeAll("\nNot stored: a tab, a line break or another control character in the name (rename them, then 'cid add'):\n");
     for (st.unnamed[0..@min(st.unnamed.len, 10)]) |p| try out.print("  name      {s}\n", .{p});
     if (st.unnamed.len > 10) try out.print("  … and {d} more\n", .{st.unnamed.len - 10});
+}
+
+/// A `.cidignore` line of gitignore's wider language matches nothing
+/// here: said, so nobody trusts it to keep a file out of a commit.
+fn printUnknownRules(out: *std.Io.Writer, st: workspace.Status) !void {
+    if (st.ignore_unknown.len == 0) return;
+    try out.writeAll("\n" ++ common.ignore_forms_msg ++ ":\n");
+    for (st.ignore_unknown[0..@min(st.ignore_unknown.len, 10)]) |p| try out.print("  rule      {s}\n", .{p});
+    if (st.ignore_unknown.len > 10) try out.print("  … and {d} more\n", .{st.ignore_unknown.len - 10});
 }
 
 fn plural(n: u32) []const u8 {

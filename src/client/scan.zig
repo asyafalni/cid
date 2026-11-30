@@ -32,6 +32,9 @@ pub const Aside = struct {
     /// tab-separated fields, and such a name is nearly always a mistake).
     /// Each is spelled so it can be printed (`printable`).
     unnamed: std.ArrayList([]const u8) = .empty,
+    /// Lines of `.cidignore` that are none of its three forms
+    /// (`pathpattern.known`): they leave nothing out, and are said.
+    unknown_rules: std.ArrayList([]const u8) = .empty,
 };
 
 /// A path with its control characters spelled out (`\t`, `\n`, `\x1b`),
@@ -59,6 +62,9 @@ pub fn printable(arena: std.mem.Allocator, path: []const u8) std.mem.Allocator.E
 pub fn scanWorkdirAside(arena: std.mem.Allocator, io: std.Io, work_dir: std.Io.Dir, aside: ?*Aside) Error![]FileInfo {
     var out: std.ArrayList(FileInfo) = .empty;
     const ignore = loadIgnore(arena, io, work_dir);
+    if (aside) |a| for (ignore) |line| {
+        if (!pathpattern.known(line)) try a.unknown_rules.append(arena, try printable(arena, line));
+    };
 
     var walker = try work_dir.walkSelectively(arena);
     defer walker.deinit();
@@ -171,6 +177,29 @@ test ".cidignore: exact, directory and extension patterns" {
     const files = try scanWorkdir(arena_state.allocator(), io, tmp.dir);
     try std.testing.expectEqual(@as(usize, 1), files.len);
     try std.testing.expectEqualStrings("keep.jpg", files[0].path);
+}
+
+test ".cidignore: a line of gitignore's wider language is named, and leaves nothing out" {
+    const io = std.testing.io;
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = ".cidignore", .data = "# ours\n*.tmp\n**/cache\n!keep.tmp\n/build/\n.cidignore\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.tmp", .data = "x" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "keep.tmp", .data = "x" });
+    try tmp.dir.createDirPath(io, "build");
+    try tmp.dir.writeFile(io, .{ .sub_path = "build/out.bin", .data = "x" });
+
+    var aside: Aside = .{};
+    const files = try scanWorkdirAside(arena, io, tmp.dir, &aside);
+    try std.testing.expectEqual(@as(usize, 1), files.len);
+    try std.testing.expectEqualStrings("build/out.bin", files[0].path);
+    try std.testing.expectEqual(@as(usize, 3), aside.unknown_rules.items.len);
+    try std.testing.expectEqualStrings("**/cache", aside.unknown_rules.items[0]);
+    try std.testing.expectEqualStrings("!keep.tmp", aside.unknown_rules.items[1]);
+    try std.testing.expectEqualStrings("/build/", aside.unknown_rules.items[2]);
 }
 
 test "scan names symbolic links, to a file or a folder, and never follows one; .cidignore leaves them out" {

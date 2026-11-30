@@ -86,6 +86,10 @@ test "the telling line of ssh's and git's complaints" {
 
 /// Something the user should know that did not stop the command, on
 /// stderr (so it never mixes into a result on stdout).
+/// What `cid status` and `cid add` say of `.cidignore` lines that are
+/// none of its forms (util/pathpattern.zig).
+pub const ignore_forms_msg = ".cidignore lines cid does not know, which leave nothing out (it takes an exact path, 'dir/' and '*.ext'; edit them)";
+
 pub fn warn(ctx: *const Context, comptime fmt: []const u8, args: anytype) void {
     var buf: [2048]u8 = undefined;
     var stderr_writer = std.Io.File.stderr().writer(ctx.io, &buf);

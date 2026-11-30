@@ -64,6 +64,18 @@ pub fn run(ctx: *const common.Context, args: []const [:0]const u8) common.ExitCo
 
     const total = summary.staged_adds + summary.staged_deletes;
     if (common.emitJson(ctx, summary)) return .ok;
+    // Before the result, on stderr: a line trusted to keep a file out did
+    // not, and this is the last word before a commit.
+    if (summary.ignore_unknown.len > 0) {
+        const shown = summary.ignore_unknown[0..@min(summary.ignore_unknown.len, 3)];
+        const names = std.mem.join(ctx.arena, "', '", shown) catch return .network;
+        common.warn(ctx, ".cidignore has {d} line{s} cid does not know ('{s}'{s}): nothing was left out by {s}. It takes an exact path, 'dir/' and '*.ext'. Run 'cid status' to see what is staged, and 'cid restore --staged <path>' for what should not be.", .{
+            summary.ignore_unknown.len,                            plural(@intCast(summary.ignore_unknown.len)),
+            names,
+            if (summary.ignore_unknown.len > shown.len) ", …" else "",
+            if (summary.ignore_unknown.len == 1) "it" else "them",
+        });
+    }
     if (total == 0) {
         ctx.out.writeAll("Nothing new to stage.\n") catch return .network;
     } else {

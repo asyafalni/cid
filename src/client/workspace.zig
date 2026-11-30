@@ -322,6 +322,9 @@ pub const AddSummary = struct {
     /// control character in them), spelled printably. As with links, when
     /// there are any, nothing was staged.
     unnamed: []const []const u8 = &.{},
+    /// Lines of `.cidignore` cid does not know: they left nothing out of
+    /// this add, which is said beside its result.
+    ignore_unknown: []const []const u8 = &.{},
 };
 
 /// `cid add <paths>`: stage every added, changed and deleted file under the
@@ -372,7 +375,7 @@ fn stage(
 
     var matched = try arena.alloc(bool, specs.len);
     @memset(matched, false);
-    var summary: AddSummary = .{};
+    var summary: AddSummary = .{ .ignore_unknown = aside.unknown_rules.items };
 
     // What has to be hashed: new files and ones whose size or time moved.
     const fresh = try arena.alloc(bool, files.len);
@@ -637,6 +640,8 @@ pub const Status = struct {
     links: []const []const u8 = &.{},
     /// Files whose names cid cannot store, spelled printably: in no commit.
     unnamed: []const []const u8 = &.{},
+    /// Lines of `.cidignore` cid does not know: they leave nothing out.
+    ignore_unknown: []const []const u8 = &.{},
 };
 
 pub fn status(arena: std.mem.Allocator, io: std.Io, ws: *Workspace) !Status {
@@ -681,6 +686,7 @@ pub fn status(arena: std.mem.Allocator, io: std.Io, ws: *Workspace) !Status {
         .unstaged_deleted = unstaged_deleted.items,
         .links = aside.links.items,
         .unnamed = aside.unnamed.items,
+        .ignore_unknown = aside.unknown_rules.items,
     };
 }
 
