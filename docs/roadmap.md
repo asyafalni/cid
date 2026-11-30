@@ -31,6 +31,15 @@ its path across datasets, U17's last part, parked 2026-11-28).
      slower (0.71-0.85 s a gigabyte against 0.67), a listing's server CPU 14%
      more; DuckDB and Postgres, where browse and compare spend their time, are
      not affected.
+     Found beside it (2026-11-30): the server image's build failed about one
+     time in three on the development machine. Its dependency step fetched only
+     the eager ones, so the Postgres driver and DuckDB were fetched again inside
+     the compile on every source change, and Zig's name lookups fail now and then
+     there (`NameServerFailure`). The step now fetches them all, up to five tries,
+     and the compile fetches nothing (three builds in a row, each after a source
+     change, with no fetch in the compile step; not proven with the network off,
+     which changes Docker's cache). The cost of ReleaseSafe on the same machine:
+     the image builds in 4 to 6 minutes after a source change, against 2 to 3.
   2. The scripted sessions CI does not run (`tests/usability.sh`), run again.
   3. Load: many clones, pulls, pushes and dashboard pages at once against one
      server; no error, no crash, memory flat.

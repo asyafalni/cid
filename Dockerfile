@@ -31,8 +31,16 @@ WORKDIR /src
 # step stops with ResolvConfParseFailed (a name server written as a
 # link-local IPv6 address, `fe80::1%2`), build with the host's network:
 #   docker build --network host -t cid:local .
+# Every dependency, the lazy ones too (the Postgres driver, DuckDB): with
+# the default, those were fetched again inside the build below on every
+# source change, and one failed name lookup there failed the image. Tried
+# up to five times, since a lookup does fail now and then; after this
+# step the build needs no network.
 COPY build.zig build.zig.zon ./
-RUN zig build --fetch
+RUN n=0; until zig build --fetch=all; do \
+        n=$((n+1)); [ "$n" -lt 5 ] || { echo "the dependencies could not be fetched in five tries" >&2; exit 1; }; \
+        echo "fetching the dependencies again (try $((n+1)) of 5)" >&2; sleep 3; \
+    done
 COPY src/ src/
 COPY sql/ sql/
 COPY tests/ tests/
