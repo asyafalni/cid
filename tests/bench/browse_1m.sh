@@ -41,6 +41,9 @@ stop() { kill "$SERVE" 2>/dev/null || true; wait "$SERVE" 2>/dev/null || true; }
 trap stop EXIT
 : >/tmp/cid-bench-serve.log
 peak() { awk '/VmHWM/ { printf "%.0f MB", $2 / 1024 }' "/proc/$SERVE/status"; }
+# The server's CPU so far, in seconds (user + system): wall time under load is
+# mostly Postgres waiting, so builds are compared by this.
+cpu() { awk -v hz="$(getconf CLK_TCK)" '{ printf "%.1f s", ($14 + $15) / hz }' "/proc/$SERVE/stat"; }
 timed() { # label, then curl arguments: wall time, size, status
   local label=$1; shift
   curl -s -o /tmp/cid-bench-body -w '%{http_code} %{time_total} %{size_download}\n' -H "$AUTH" "$@" |
@@ -92,7 +95,7 @@ SQL
   timed "commit (server, $N items)" -X POST -H 'content-type: application/json' "$API/commit" \
     -d '{"branch":"main","message":"bench","author":"agent:bench"}'
   timed "release v1 (manifest + browse index)" -X POST -H 'content-type: application/json' "$API/tag" -d '{"name":"v1"}'
-  echo "  server peak memory so far: $(peak)"
+  echo "  server peak memory so far: $(peak), CPU so far $(cpu)"
 fi
 
 add_file() { # one more file and a commit that is no release; prints the commit
@@ -128,7 +131,7 @@ echo "A release, fresh server (manifest and browse index in one pass, stored)"
 stop; start
 C=$(add_file "release-$RUN")
 timed "release of $N items" -X POST -H 'content-type: application/json' "$API/tag" -d "{\"name\":\"r$RUN\",\"commit\":\"$C\"}"
-echo "  server peak memory: $(peak)"
+echo "  server peak memory: $(peak), CPU so far $(cpu)"
 
 echo "A new commit, prepared in the background before anyone asks, fresh server"
 stop; start
@@ -137,14 +140,14 @@ HEAD=$(add_file "head-$RUN")
 until [ "$(psql -c "SELECT status FROM version_jobs WHERE commit_id = '$HEAD'")" != "pending" ] && \
       [ "$(psql -c "SELECT status FROM version_jobs WHERE commit_id = '$HEAD'")" != "building" ]; do sleep 1; done
 echo "  prepared ($(psql -c "SELECT status FROM version_jobs WHERE commit_id = '$HEAD'")): statistics, browse index, items file, yolo export in $(( ($(date +%s%N) - s) / 1000000 )) ms"
-echo "  server peak memory: $(peak)"
+echo "  server peak memory: $(peak), CPU so far $(cpu)"
 timed "overview (statistics prepared)" "$API/overview"
 timed "home listing" "http://127.0.0.1:$PORT/v0/datasets"
 timed "first browse of the new head (index prepared)" "$API/browse?commit=$HEAD&limit=120"
 timed "items file for clone/pull (prepared)" "$API/version/$HEAD"
 timed "yolo export for clone/pull (prepared)" "$API/version/$HEAD?kind=yolo"
 timed "yolo export, --split val --class truck (first time)" "$API/version/$HEAD?kind=yolo&split=val&class=truck"
-echo "  server peak memory: $(peak)"
+echo "  server peak memory: $(peak), CPU so far $(cpu)"
 
 echo "The dashboard on release v1 ($V1), fresh server"
 stop; start
@@ -177,7 +180,7 @@ timed "compare v1 → head again (diff kept)" "$API/browse/compare?a=$V1&b=$HEAD
 timed "compare, next page of changes" "$API/browse/compare?a=$V1&b=$HEAD&after=zz"
 timed "browse head, changed since v1 (diff kept)" "$API/browse?commit=$HEAD&limit=120&since=v1"
 timed "browse head, changed since v1 + split=val" "$API/browse?commit=$HEAD&limit=120&since=v1&split=val"
-echo "  server peak memory: $(peak)"
+echo "  server peak memory: $(peak), CPU so far $(cpu)"
 
 echo "cid diff v1 → head, fresh server"
 stop; start
@@ -189,5 +192,5 @@ for pass in first second; do
   (cd "$WS" && CID_SERVER="http://127.0.0.1:$PORT" /usr/bin/time -f "  cid diff ($pass): %e s, client peak %M KB" \
     "$BIN" diff v1 "$HEAD" 2>&1 >/dev/null | tail -1)
 done
-echo "  server peak memory: $(peak)"
+echo "  server peak memory: $(peak), CPU so far $(cpu)"
 rm -rf "$WS"

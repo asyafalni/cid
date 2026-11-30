@@ -65,8 +65,27 @@ its path across datasets, U17's last part, parked 2026-11-28).
        ones land in parts, four at a time server-wide.
      Measured after (ReleaseSafe, three runs): no failure, the peak 156 to
      181 MB; at 64 readers, 12 writers and 48 browsers, 242 MB.
-  4. The 1M-item benchmark again, in the build that ships, against its numbers
-     of 2026-11-24 and 25.
+  4. ~~The 1M-item benchmark in the build that ships~~ (done 2026-11-30,
+     `tests/bench/browse_1m.sh`, which now prints the server's CPU beside its
+     memory; a quiet machine). ReleaseSafe for x86-64-v2, as released, against
+     ReleaseFast for the same processor floor, one run each:
+     - a release of 1M items: 54-56 s (CPU 18.1 s) against 53 s (CPU 15.5 s);
+       inside the 60 s budget, but by a small margin;
+     - a new head prepared in the background: 99 s against 103 s;
+     - browse pages 0.31-0.73 s against 0.34-0.73 s; 8 at once, the last
+       2.2 s against 2.3 s; compare 1.1 s, then 47 ms; `cid diff` 0.69 s
+       against 0.74 s; memory at most 410 MB against 357 MB.
+     So ReleaseSafe costs about 15% more server CPU on a release and nothing
+     a person sees. Browse pages are slower than on 2026-11-24 (0.25-0.40 s)
+     in both builds: that is the facets added since (author, policy, numeric
+     ranges and their histogram), each a scan of the index of its own. Profiled
+     with DuckDB: of an unfiltered page's 0.39 s, the facets take 0.28 (a page
+     without them, as a next page asks, 0.11 s). The costliest page, a
+     numeric range with its histogram, answers in 0.53 s warm, still inside
+     the 700 ms budget for filter to thumbnails, because each list facet
+     evaluates that range again over every row. Worth taking only if that
+     budget is ever missed: count the list facets against the rows `m`
+     already filtered (DuckDB's `file_row_number`) when a range is asked.
   5. Item 11, the staging trial, last.
 - **The first release, v0.1.0, tagged 2026-11-30.**
   `CHANGELOG.md` says what v0.1.0 holds, the security fix of 2026-11-27 among it.
