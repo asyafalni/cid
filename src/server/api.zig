@@ -77,6 +77,8 @@ pub const Deps = struct {
     /// Lets `browse.at_once` queries into `duck` at a time (browseQuery);
     /// set with it by `cid admin serve`, null where queries run in place.
     browse_gate: ?*nilo.Gate = null,
+    /// Lets `landings_at_once` large uploads land at a time (admit).
+    landing_gate: ?*nilo.Gate = null,
     /// Files in flight: a release's manifest on its way to storage, the two
     /// tables a row diff compares (DuckDB is confined to it then).
     work_dir: []const u8 = "/tmp/cid-work",
@@ -96,11 +98,14 @@ pub const Deps = struct {
     browse_dir: []const u8 = "/tmp/cid-browse",
     /// How many indexes the folder keeps; the least recently built go.
     browse_cache_max: u32 = 32,
-    /// One index build at a time, server-wide.
+    /// One index build at a time, server-wide; a request waits its turn
+    /// (takeSlot).
     browse_building: std.atomic.Value(bool) = .init(false),
-    /// Which commit holds the slot (the random half of its id; 0 for
-    /// none), so a request for the very version being built waits for it.
-    browse_building_commit: std.atomic.Value(u64) = .init(0),
+    /// The version files being built right now (ensureVersionFile), by
+    /// commit, kind and subset: a second request for one waits for it
+    /// instead of building it again. Keys are `gpa`'s.
+    version_building: std.StringArrayHashMapUnmanaged(void) = .empty,
+    version_building_lock: nilo.Mutex = .init,
     /// For memory that outlives no single step but must not grow with a
     /// dataset: each batch of a streamed index build.
     gpa: std.mem.Allocator,
@@ -1322,13 +1327,33 @@ fn paramAll(arena: std.mem.Allocator, route: DatasetRoute, key: []const u8) Hand
 pub const BrowseIndex = struct { dir: []const u8, files: browse_mod.Files };
 
 fn releaseSlot(deps: *Deps) void {
-    deps.browse_building_commit.store(0, .release);
     deps.browse_building.store(false, .release);
 }
 
-/// How long a request waits for the build of the very version it asked
-/// for (a 1M-item index takes about 25 s).
+/// How long a request waits for the one build slot, or for the build of
+/// the very version it asked for (a 1M-item index takes about 25 s).
 const browse_wait_ms = 90_000;
+
+const Slot = enum { taken, ready, busy };
+
+/// The one build slot, taken in turn: in a server a request that finds it
+/// held waits its turn (the builds stay one at a time, which is what keeps
+/// memory bounded) instead of answering 503 at once; under a load test with
+/// four writers' new versions being prepared, a compare was refused. While
+/// it waits, `ready` (the file the build would write) may appear, built by
+/// whoever held the slot: then nothing is built at all. Outside a server
+/// (tests, admin commands) it never waits.
+fn takeSlot(deps: *Deps, ready: []const u8) Slot {
+    const cwd = std.Io.Dir.cwd();
+    var waited: u32 = 0;
+    while (true) {
+        if (cwd.statFile(deps.io, ready, .{})) |_| return .ready else |_| {}
+        if (!deps.browse_building.swap(true, .acquire)) return .taken;
+        if (!deps.offload or waited >= browse_wait_ms) return .busy;
+        nilo.sleep(250) catch return .busy; // the server is stopping
+        waited += 250;
+    }
+}
 
 /// The version's browse index on local disk, fetched from storage (kept
 /// there for every version once built) or built from history the first
@@ -1341,22 +1366,14 @@ pub fn browseIndex(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Da
     const index: BrowseIndex = .{ .dir = dir, .files = browse_mod.Files.of(arena, dir, commit) catch return error.OutOfMemory };
     if (cwd.statFile(deps.io, index.files.items, .{})) |_| return index else |_| {}
 
-    const wanted = std.mem.readInt(u64, (Uuid.parse(commit) catch return error.BadRequest).bytes[8..16], .big);
-    if (deps.browse_building.swap(true, .acquire)) {
-        // The version asked for is the one being built (the background
-        // worker started on it after the push): wait for it, in a server.
-        if (deps.offload and deps.browse_building_commit.load(.acquire) == wanted) {
-            var waited: u32 = 0;
-            // In the background worker this sleep refuses once the
-            // server is stopping, however the job spent its cancel.
-            while (waited < browse_wait_ms) : (waited += 250) {
-                nilo.sleep(250) catch break;
-                if (cwd.statFile(deps.io, index.files.items, .{})) |_| return index else |_| {}
-            }
-        }
-        return null;
+    _ = Uuid.parse(commit) catch return error.BadRequest;
+    // Its turn at the slot; or the index appears while it waits, built by
+    // the build ahead of it (the background worker, after a push).
+    switch (takeSlot(deps, index.files.items)) {
+        .ready => return index,
+        .busy => return null,
+        .taken => {},
     }
-    deps.browse_building_commit.store(wanted, .release);
     defer releaseSlot(deps);
     if (cwd.statFile(deps.io, index.files.items, .{})) |_| return index else |_| {}
 
@@ -1498,8 +1515,11 @@ fn storeBrowseIndex(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: D
 fn diffIndex(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, a: []const u8, b: []const u8, ia: BrowseIndex, ib: BrowseIndex) HandleError!?browse_mod.DiffFiles {
     const cwd = std.Io.Dir.cwd();
     const d = browse_mod.DiffFiles.of(arena, ia.dir, a, b) catch return error.OutOfMemory;
-    if (cwd.statFile(deps.io, d.items, .{})) |_| return d else |_| {}
-    if (deps.browse_building.swap(true, .acquire)) return null;
+    switch (takeSlot(deps, d.items)) {
+        .ready => return d,
+        .busy => return null,
+        .taken => {},
+    }
     defer releaseSlot(deps);
     if (cwd.statFile(deps.io, d.items, .{})) |_| return d else |_| {}
 
@@ -2835,6 +2855,40 @@ pub const VersionFile = union(enum) {
 /// gzip → hashed → a file in the work folder → storage, named by its own
 /// hash (the same content is the same object). What a request asks
 /// for, and what the background worker prepares before anyone asks.
+/// How long a request waits for another's build of the same version file
+/// before building it itself (a 1M-item export takes a minute or two).
+const version_wait_ms = 300_000;
+
+/// Claims the build of a version file: false when another request is
+/// building it. Outside a server nothing runs at once, and it always claims.
+fn claimVersionBuild(deps: *Deps, flight: []const u8) HandleError!bool {
+    deps.version_building_lock.lockUncancelable();
+    defer deps.version_building_lock.unlock();
+    if (deps.version_building.contains(flight)) return false;
+    const key = try deps.gpa.dupe(u8, flight);
+    errdefer deps.gpa.free(key);
+    try deps.version_building.put(deps.gpa, key, {});
+    return true;
+}
+
+fn versionBuilding(deps: *Deps, flight: []const u8) bool {
+    deps.version_building_lock.lockUncancelable();
+    defer deps.version_building_lock.unlock();
+    return deps.version_building.contains(flight);
+}
+
+/// Releases a claim; the set gives its memory back once empty, so nothing
+/// outlives the builds (and a test's allocator sees no leak).
+fn releaseVersionBuild(deps: *Deps, flight: []const u8) void {
+    deps.version_building_lock.lockUncancelable();
+    defer deps.version_building_lock.unlock();
+    if (deps.version_building.fetchSwapRemove(flight)) |kv| deps.gpa.free(kv.key);
+    if (deps.version_building.count() == 0) {
+        deps.version_building.deinit(deps.gpa);
+        deps.version_building = .empty;
+    }
+}
+
 pub fn ensureVersionFile(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, commit_id: []const u8, kind: bundle_mod.Kind, subset: bundle_mod.Subset) HandleError!VersionFile {
     const subset_key = try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(.{ .splits = subset.splits, .classes = subset.classes }, .{})});
     const Kept = struct {
@@ -2848,6 +2902,22 @@ pub fn ensureVersionFile(arena: std.mem.Allocator, deps: *Deps, scope: anytype, 
         "FROM version_files WHERE commit_id = $1::uuid AND kind = $2 AND subset = $3", .{ commit_id, @tagName(kind), subset_key }) catch return error.Db;
     if (kept) |k| if (k.final or k.fresh)
         return .{ .ready = .{ .key = try fileKey(arena, ds.id, commit_id, kind, subset_key, k.file_hash), .file_hash = k.file_hash, .final = k.final } };
+
+    // One build of a file at a time: twenty-four clones of a version whose
+    // file was not built yet each built it, a pass over its history apiece
+    // (a load test took the server past 600 MB). The first builds; the
+    // others wait for it, then read what it kept.
+    const flight = try std.fmt.allocPrint(arena, "{s}|{t}|{s}", .{ commit_id, kind, subset_key });
+    const claimed = try claimVersionBuild(deps, flight);
+    if (!claimed) {
+        var waited: u32 = 0;
+        while (waited < version_wait_ms and versionBuilding(deps, flight)) : (waited += 200)
+            nilo.sleep(200) catch break;
+        if (!versionBuilding(deps, flight)) return ensureVersionFile(arena, deps, scope, ds, commit_id, kind, subset);
+        // Still going after all this time: build it here too, as before,
+        // leaving the other's claim alone.
+    }
+    defer if (claimed) releaseVersionBuild(deps, flight);
 
     const path = try std.fmt.allocPrint(arena, "{s}/{s}-{t}-{s}.gz", .{ deps.work_dir, commit_id, kind, (try subsetHash(arena, subset_key))[0..16] });
     const gz = try GzFile.open(arena, deps, path);
@@ -3141,7 +3211,6 @@ fn tag(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, ds
         // this very commit may be under way (the worker started on it
         // after the push), and then it finishes the index instead.
         if (deps.browse_building.swap(true, .acquire)) break :prepared;
-        deps.browse_building_commit.store(std.mem.readInt(u64, (Uuid.parse(commit_id) catch return error.BadRequest).bytes[8..16], .big), .release);
         const build = files.forBuild(arena, deps.io) catch return error.OutOfMemory;
         lines = openLines(deps, build) catch {
             releaseSlot(deps);
@@ -3956,6 +4025,14 @@ const landing_waits_ms = [_]u32{ 2_000, 5_000, 15_000 };
 /// landing holds, per file being admitted (eight at a time).
 const staged_read_bytes = 16 * 1024 * 1024;
 
+/// Files under this are landed whole, in a buffer their own size (S3's
+/// smallest multipart part is 5 MiB).
+const small_landing_bytes = 5 * 1024 * 1024;
+
+/// Large files landing at once, server-wide, each with a part's buffer
+/// (`staged_read_bytes`): 4 holds them to 64 MB.
+pub const landings_at_once = 4;
+
 /// Admits an item's bytes (invariant 2): held here already, or uploaded to
 /// this dataset's staging area — then streamed through the content hash,
 /// and only if they match (and the size, when one is claimed) stored
@@ -4012,7 +4089,25 @@ fn admit(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, has
         if (stored != null and stored.? == got) {
             var sink: std.Io.Writer.Discarding = .init(&.{});
             _ = source.reader.streamRemaining(&sink.writer) catch {};
+        } else if (got < small_landing_bytes) {
+            // A small file is read whole, in a buffer of its own size, and
+            // put only once its hash is checked. A multipart upload's part
+            // buffer is 16 MB whatever the file: four people pushing 4 KB
+            // files, eight a push at once, took the server to 600 MB.
+            // From the allocator that gives it back at once: the job's arena
+            // would keep every file of the push until the push is done.
+            const buf = try deps.gpa.alloc(u8, @intCast(got + 1));
+            defer deps.gpa.free(buf);
+            const n = source.reader.readSliceShort(buf) catch 0;
+            if (source.outcome == .verified and n == got)
+                deps.s3.putObject(scope, key, buf[0..n]) catch {
+                    put_failed = true;
+                };
         } else {
+            // A large one goes up in parts, a few at a time server-wide:
+            // each holds a part's buffer for as long as it lands.
+            if (deps.landing_gate) |gate| gate.enter() catch return error.Storage; // the push went away
+            defer if (deps.landing_gate) |gate| gate.leave();
             // Parts large enough that S3's 10,000 hold the file.
             const part: usize = @intCast(@max(staged_read_bytes, got / 9_000 + 1));
             deps.s3.putFrom(scope, key, &source.reader, part) catch {

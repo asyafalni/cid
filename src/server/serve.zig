@@ -44,6 +44,9 @@ pub fn serve(gpa: std.mem.Allocator, deps: *api.Deps, options: Options) !void {
     defer duck_arena.deinit();
     var shared: duck.Db = undefined;
     var browse_gate = nilo.Gate.open(browse.at_once);
+    var landing_gate = nilo.Gate.open(api.landings_at_once);
+    deps.landing_gate = &landing_gate;
+    defer deps.landing_gate = null;
     {
         const io = deps.io;
         const cwd = std.Io.Dir.cwd();

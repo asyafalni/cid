@@ -40,9 +40,23 @@ its path across datasets, U17's last part, parked 2026-11-28).
      change, with no fetch in the compile step; not proven with the network off,
      which changes Docker's cache). The cost of ReleaseSafe on the same machine:
      the image builds in 4 to 6 minutes after a source change, against 2 to 3.
-  2. The scripted sessions CI does not run (`tests/usability.sh`), run again.
-  3. Load: many clones, pulls, pushes and dashboard pages at once against one
-     server; no error, no crash, memory flat.
+  2. ~~The scripted sessions CI does not run~~ (done 2026-11-30): `tests/usability.sh`
+     passed its 159 checks and now runs in CI beside the agent's session.
+  3. ~~Load~~ (done 2026-11-30, `tests/bench/load.sh`): one server, its own
+     database, 24 people cloning then pulling, 4 pushing to datasets of their
+     own and 16 browsers asking 400 dashboard pages, all at once; every clone
+     checked file by file. It found three faults, fixed:
+     - **a page answered 503** when any other version's index was being built:
+       the one build slot is now waited for, in turn (90 s at most);
+     - **a version's download file was built once per clone** when many cloned
+       a version not yet prepared: the first builds it, the others wait for it;
+     - **the server went past 600 MB, over the 512 MB budget**: landing a pushed
+       file took a 16 MB part buffer even for 4 KB, eight a push at once. A file
+       under 5 MiB now lands whole in a buffer of its own size, put only after
+       its hash matched, the same bytes that were hashed (invariant 2); larger
+       ones land in parts, four at a time server-wide.
+     Measured after (ReleaseSafe, three runs): no failure, the peak 156 to
+     181 MB; at 64 readers, 12 writers and 48 browsers, 242 MB.
   4. The 1M-item benchmark again, in the build that ships, against its numbers
      of 2026-11-24 and 25.
   5. Item 11, the staging trial, last.

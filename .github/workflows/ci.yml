@@ -40,6 +40,10 @@ jobs:
         run: |
           zig build
           sh tests/agent.sh
+      # A person's session with the everyday commands, every error checked
+      # for the command to run next (CLAUDE.md, the usability test).
+      - name: The usability session
+        run: sh tests/usability.sh
 
   # The doors out of cid, read by the real clients. The Hugging Face door
   # (tests/hf_client.sh): huggingface_hub and datasets, pinned in
