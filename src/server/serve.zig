@@ -47,6 +47,9 @@ pub fn serve(gpa: std.mem.Allocator, deps: *api.Deps, options: Options) !void {
     var landing_gate = nilo.Gate.open(api.landings_at_once);
     deps.landing_gate = &landing_gate;
     defer deps.landing_gate = null;
+    var small_landing_gate = nilo.Gate.open(api.small_landings_at_once);
+    deps.small_landing_gate = &small_landing_gate;
+    defer deps.small_landing_gate = null;
     {
         const io = deps.io;
         const cwd = std.Io.Dir.cwd();

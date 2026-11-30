@@ -79,6 +79,8 @@ pub const Deps = struct {
     browse_gate: ?*nilo.Gate = null,
     /// Lets `landings_at_once` large uploads land at a time (admit).
     landing_gate: ?*nilo.Gate = null,
+    /// Lets `small_landings_at_once` small uploads land at a time (admit).
+    small_landing_gate: ?*nilo.Gate = null,
     /// Files in flight: a release's manifest on its way to storage, the two
     /// tables a row diff compares (DuckDB is confined to it then).
     work_dir: []const u8 = "/tmp/cid-work",
@@ -2945,6 +2947,14 @@ fn releaseVersionBuild(deps: *Deps, flight: []const u8) void {
 }
 
 pub fn ensureVersionFile(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, commit_id: []const u8, kind: bundle_mod.Kind, subset: bundle_mod.Subset) HandleError!VersionFile {
+    return buildVersionFile(arena, deps, scope, ds, commit_id, kind, subset, true);
+}
+
+/// `wait`: when another request is building the same file, wait for it
+/// rather than build it too. After the wait, called again without: kept
+/// by then, it is read; not (the build failed), it is built here, so a
+/// failing build is retried by the waiters at once, not one at a time.
+fn buildVersionFile(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, commit_id: []const u8, kind: bundle_mod.Kind, subset: bundle_mod.Subset, wait: bool) HandleError!VersionFile {
     const subset_key = try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(.{ .splits = subset.splits, .classes = subset.classes }, .{})});
     const Kept = struct {
         pub const nilo_table = .projection;
@@ -2963,12 +2973,13 @@ pub fn ensureVersionFile(arena: std.mem.Allocator, deps: *Deps, scope: anytype, 
     // (a load test took the server past 600 MB). The first builds; the
     // others wait for it, then read what it kept.
     const flight = try std.fmt.allocPrint(arena, "{s}|{t}|{s}", .{ commit_id, kind, subset_key });
-    const claimed = try claimVersionBuild(deps, flight);
-    if (!claimed) {
+    const claimed = wait and try claimVersionBuild(deps, flight);
+    if (wait and !claimed) {
         var waited: u32 = 0;
         while (waited < version_wait_ms and versionBuilding(deps, flight)) : (waited += 200)
-            nilo.sleep(200) catch break;
-        if (!versionBuilding(deps, flight)) return ensureVersionFile(arena, deps, scope, ds, commit_id, kind, subset);
+            // The request went away (or the server is stopping): no build.
+            nilo.sleep(200) catch return error.Storage;
+        if (!versionBuilding(deps, flight)) return buildVersionFile(arena, deps, scope, ds, commit_id, kind, subset, false);
         // Still going after all this time: build it here too, as before,
         // leaving the other's claim alone.
     }
@@ -3266,7 +3277,10 @@ fn tag(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, ds
         // this very commit may be under way (the worker started on it
         // after the push), and then it finishes the index instead.
         if (deps.browse_building.swap(true, .acquire)) break :prepared;
-        const build = files.forBuild(arena, deps.io) catch return error.OutOfMemory;
+        const build = files.forBuild(arena, deps.io) catch {
+            releaseSlot(deps);
+            return error.OutOfMemory;
+        };
         lines = openLines(deps, build) catch {
             releaseSlot(deps);
             break :prepared;
@@ -3291,6 +3305,36 @@ fn tag(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, ds
             error.Db => error.Db,
         };
     };
+    // The release's browse index: its lines came with the manifest's pass;
+    // converted now, so the first visitor does not wait, and kept in
+    // storage beside the manifest. Derived data: a failure here
+    // never fails the release, and browsing rebuilds it. First of what
+    // follows the release, and with nothing before it that can return:
+    // the one build slot is given back before anything else is tried (a
+    // failed insert below once kept it for the life of the server) and
+    // before the git push, which may take a while.
+    const t_made = std.Io.Timestamp.now(deps.io, .awake);
+    var t_converted = t_made;
+    if (lines) |l| {
+        defer releaseSlot(deps);
+        l.close(deps);
+        if (convertLines(arena, deps, index_files.?)) |_| {
+            t_converted = std.Io.Timestamp.now(deps.io, .awake);
+            storeBrowseIndex(arena, deps, scope, ds, created.commit_id, index_files.?);
+            pruneBrowse(arena, deps, std.fs.path.dirname(index_files.?.items) orelse deps.browse_dir);
+        } else |_| std.log.warn("browse: the new release's index was not built; browsing will build it", .{});
+    }
+    const t_stored = std.Io.Timestamp.now(deps.io, .awake);
+    // Where a release's time goes: the pass over history (manifest, its
+    // change counts, the index's lines), the index's conversion, storing it.
+    // (Converting it while the manifest uploads was tried, 2026-11-30: each
+    // slowed the other by about 3 s, and the release took as long.)
+    std.log.scoped(.release).info("{d} items: manifest pass {d} ms, index converted {d} ms, stored {d} ms", .{
+        created.items,
+        msBetween(t_start, t_made),
+        msBetween(t_made, t_converted),
+        msBetween(t_converted, t_stored),
+    });
     // What it was trained on, before its git copy is rendered (which names
     // them). Checked above; a duplicate named twice is recorded once.
     for (sources.items) |src| {
@@ -3312,30 +3356,6 @@ fn tag(arena: std.mem.Allocator, deps: *Deps, scope: anytype, caller: Caller, ds
         git_status = if (outcome.failed == 0) "done" else "failed";
     }
 
-    // The release's browse index: its lines came with the manifest's pass;
-    // converted now, so the first visitor does not wait, and kept in
-    // storage beside the manifest. Derived data: a failure here never
-    // fails the release, and browsing rebuilds it.
-    const t_made = std.Io.Timestamp.now(deps.io, .awake);
-    var t_converted = t_made;
-    if (lines) |l| {
-        l.close(deps);
-        defer releaseSlot(deps);
-        if (convertLines(arena, deps, index_files.?)) |_| {
-            t_converted = std.Io.Timestamp.now(deps.io, .awake);
-            storeBrowseIndex(arena, deps, scope, ds, created.commit_id, index_files.?);
-            pruneBrowse(arena, deps, std.fs.path.dirname(index_files.?.items) orelse deps.browse_dir);
-        } else |_| std.log.warn("browse: the new release's index was not built; browsing will build it", .{});
-    }
-    const t_stored = std.Io.Timestamp.now(deps.io, .awake);
-    // Where a release's time goes: the pass over history (manifest, its
-    // change counts, the index's lines), the index's conversion, storing it.
-    std.log.scoped(.release).info("{d} items: manifest pass {d} ms, index converted {d} ms, stored {d} ms", .{
-        created.items,
-        msBetween(t_start, t_made),
-        msBetween(t_made, t_converted),
-        msBetween(t_converted, t_stored),
-    });
     if (cached) |files| storeBrowseIndex(arena, deps, scope, ds, created.commit_id, files);
     queueRelease(deps, scope, ds, created.commit_id);
     noteActivity(arena, deps, scope, caller, ds, "tag", created.name, .{ .items = created.items });
@@ -4088,6 +4108,11 @@ const small_landing_bytes = 5 * 1024 * 1024;
 /// (`staged_read_bytes`): 4 holds them to 64 MB.
 pub const landings_at_once = 4;
 
+/// Small files landing at once, server-wide, each in a buffer its own size
+/// (under `small_landing_bytes`): 32 holds them to 160 MB, and small files
+/// land in milliseconds, so a push of many waits little.
+pub const small_landings_at_once = 32;
+
 /// Admits an item's bytes (invariant 2): held here already, or uploaded to
 /// this dataset's staging area — then streamed through the content hash,
 /// and only if they match (and the size, when one is claimed) stored
@@ -4149,6 +4174,10 @@ fn admit(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset, has
             // put only once its hash is checked. A multipart upload's part
             // buffer is 16 MB whatever the file: four people pushing 4 KB
             // files, eight a push at once, took the server to 600 MB.
+            // A few at a time server-wide, as large ones are: at 5 MiB each,
+            // twenty-five pushes eight files at a time would hold 1 GB.
+            if (deps.small_landing_gate) |gate| gate.enter() catch return error.Storage; // the push went away
+            defer if (deps.small_landing_gate) |gate| gate.leave();
             // From the allocator that gives it back at once: the job's arena
             // would keep every file of the push until the push is done.
             const buf = try deps.gpa.alloc(u8, @intCast(got + 1));
