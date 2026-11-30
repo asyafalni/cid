@@ -83,9 +83,12 @@ its path across datasets, U17's last part, parked 2026-11-28).
      without them, as a next page asks, 0.11 s). The costliest page, a
      numeric range with its histogram, answers in 0.53 s warm, still inside
      the 700 ms budget for filter to thumbnails, because each list facet
-     evaluates that range again over every row. Worth taking only if that
-     budget is ever missed: count the list facets against the rows `m`
-     already filtered (DuckDB's `file_row_number`) when a range is asked.
+     evaluates that range again over every row. Taken (2026-11-30): with a
+     range asked, the list facets count against the rows `m` already found in
+     it (DuckDB's `file_row_number`), and the numeric keys' ranges are read
+     once for the key list and the histogram both. The ranged page 0.64-0.68 s
+     to 0.52-0.53 s warm, the histogram page 0.54-0.56 to 0.52-0.53, every
+     answer byte for byte the same; other pages unchanged.
      Taken the same day, for the page every visit opens on: the counts and
      facets of a page nothing narrows are the version's own, the same for
      everyone, so they are worked out once and kept beside the index

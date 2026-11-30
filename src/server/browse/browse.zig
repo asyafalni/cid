@@ -375,12 +375,31 @@ fn conditionsBut(comptime skip: []const u8) []const u8 {
     return out;
 }
 
+/// Every filter but `skip`'s and the numeric range's, written out: a list
+/// facet's scan adds the range as `{3s}` (range_inline or range_by_row).
+fn conditionsButRange(comptime skip: []const u8) []const u8 {
+    comptime var out: []const u8 = "";
+    inline for (filters) |f| {
+        if (comptime std.mem.eql(u8, f[0], skip) or std.mem.eql(u8, f[0], "fn")) continue;
+        out = out ++ (if (out.len == 0) "" else " AND ") ++ f[1];
+    }
+    return out;
+}
+
 /// A facet of list values, counted in its own scan: the 50 most common.
 fn listFacet(comptime name: []const u8, comptime column: []const u8, comptime flag: []const u8) []const u8 {
     return "'" ++ name ++ "', (SELECT coalesce(json_group_array(json_object('value', v, 'count', n)), '[]'::JSON)\n" ++
-        "      FROM (SELECT v, count(*) AS n FROM (SELECT unnest(" ++ column ++ ") AS v FROM read_parquet('{0s}') WHERE " ++
-        conditionsBut(flag) ++ ") GROUP BY 1 ORDER BY n DESC, v LIMIT " ++ std.fmt.comptimePrint("{d}", .{max_attr_values}) ++ ")),\n";
+        "      FROM (SELECT v, count(*) AS n FROM (SELECT unnest(" ++ column ++ ") AS v FROM read_parquet('{0s}'{4s}) WHERE " ++
+        conditionsButRange(flag) ++ "{3s}) GROUP BY 1 ORDER BY n DESC, v LIMIT " ++ std.fmt.comptimePrint("{d}", .{max_attr_values}) ++ ")),\n";
 }
+
+/// The numeric range in a list facet's scan, with no range asked: written
+/// out, and true at once (its parameter is null).
+const range_inline = " AND " ++ filter_n;
+/// With a range asked: the rows `m` already found in range, by their row in
+/// the file. Evaluated again in each list facet, the range's list lambda
+/// over every row was most of a ranged page (1M items: 0.53 s).
+const range_by_row = " AND file_row_number IN (SELECT rn FROM m WHERE fn)";
 
 // Each filter, as `m` names it (fq, fs, …) and the attribute facet repeats it.
 const filter_q = "($1::VARCHAR IS NULL OR contains(lower(path), lower($1::VARCHAR)))";
@@ -432,8 +451,7 @@ const counts_sql =
 ++ " " ++ flagsBut("fz") ++ " " ++
     \\GROUP BY 1)),
     \\  'nums', (SELECT coalesce(json_group_array(json_object('key', k, 'min', lo, 'max', hi, 'count', n)), '[]'::JSON)
-    \\      FROM (SELECT e.k AS k, min(e.v) AS lo, max(e.v) AS hi, count(*) AS n
-    \\          FROM (SELECT unnest(num_set) AS e FROM read_parquet('{0s}')) GROUP BY 1 ORDER BY 1 LIMIT 50)),
+    \\      FROM (SELECT k, lo, hi, n FROM nk ORDER BY 1 LIMIT 50)),
     \\  {2s}
     \\  'classes', (SELECT coalesce(json_group_array(json_object('value', v, 'count', n)), '[]'::JSON)
     \\      FROM (SELECT v, count(*) AS n FROM (SELECT unnest(classes) AS v FROM read_parquet('{0s}')) GROUP BY 1))
@@ -444,7 +462,7 @@ const counts_sql =
 /// the version's whole range, counted against every filter but its own
 /// range. Asked for only with `num=`, so no other page pays for it.
 const hist_sql =
-    \\'hist', (WITH r AS (SELECT min(e.v) AS lo, max(e.v) AS hi FROM (SELECT unnest(num_set) AS e FROM read_parquet('{0s}')) WHERE e.k = $19::VARCHAR),
+    \\'hist', (WITH r AS (SELECT max(lo) AS lo, max(hi) AS hi FROM nk WHERE k = $19::VARCHAR),
     \\      v AS (SELECT e.v AS v FROM (SELECT unnest(num_set) AS e FROM read_parquet('{0s}') WHERE
 ++ " " ++ conditionsBut("fn") ++ " " ++
     \\) WHERE e.k = $19::VARCHAR)
@@ -483,11 +501,14 @@ pub fn queryIndex(arena: std.mem.Allocator, db: *duck.Db, files: Files, q: Query
         \\  UNION SELECT item_path FROM read_parquet('{1s}') WHERE item_path IS NOT NULL),
     , .{ try quote(arena, d.items), try quote(arena, d.anns) }) else "";
     const since_filter: []const u8 = if (q.since != null) " AND path IN (SELECT path FROM since_set)" else "";
+    // A numeric range filters (`$16` below): the list facets then take the
+    // rows `m` found in it instead of working it out again.
+    const ranged = q.num != null and (q.num_from != null or q.num_to != null);
     const sql = try std.fmt.allocPrint(arena,
-        \\WITH {6s} m AS (SELECT path, split, ext, class_set, ann_count, size,
+        \\WITH {6s} {10s} m AS (SELECT path, split, ext, class_set, ann_count, size,
     ++ " " ++ "(" ++ filter_q ++ "{7s} AND " ++ filter_i ++ ") AS fq, " ++ filter_s ++ " AS fs, " ++ filter_c ++ " AS fc, " ++ filter_t ++ " AS ft, " ++
-        filter_a ++ " AS fa, " ++ filter_x ++ " AS fx, " ++ filter_z ++ " AS fz, " ++ filter_u ++ " AS fu, " ++ filter_p ++ " AS fp, " ++ filter_n ++ " AS fn " ++
-        \\  FROM read_parquet('{0s}')),
+        filter_a ++ " AS fa, " ++ filter_x ++ " AS fx, " ++ filter_z ++ " AS fz, " ++ filter_u ++ " AS fu, " ++ filter_p ++ " AS fp, " ++ filter_n ++ " AS fn{8s} " ++
+        \\  FROM read_parquet('{0s}'{9s})),
         \\sel AS (SELECT path FROM m WHERE
     ++ " " ++ flagsBut("") ++ "),\n" ++
         \\page1 AS (SELECT path FROM sel WHERE $5::VARCHAR IS NULL OR path > $5::VARCHAR ORDER BY {3s} LIMIT $6 + 1),
@@ -514,6 +535,8 @@ pub fn queryIndex(arena: std.mem.Allocator, db: *duck.Db, files: Files, q: Query
             items,
             since_filter,
             if (q.num != null) try std.fmt.allocPrint(arena, hist_sql, .{ items, since_filter }) else "",
+            if (ranged) range_by_row else range_inline,
+            if (ranged) ", file_row_number = true" else "",
         }) else no_counts_sql,
         if (q.sample) "md5(path), path" else "path",
         if (q.sample) "false" else "true",
@@ -521,6 +544,14 @@ pub fn queryIndex(arena: std.mem.Allocator, db: *duck.Db, files: Files, q: Query
         if (q.item != null) "path = $7::VARCHAR" else "false AND $7::VARCHAR IS NULL",
         since_cte,
         since_filter,
+        if (ranged) ", file_row_number AS rn" else "",
+        if (ranged) ", file_row_number = true" else "",
+        // Each numeric key's range, read once for the key list and the
+        // histogram both.
+        if (q.facets) try std.fmt.allocPrint(arena,
+            \\nk AS (SELECT e.k AS k, min(e.v) AS lo, max(e.v) AS hi, count(*) AS n
+            \\  FROM (SELECT unnest(num_set) AS e FROM read_parquet('{0s}')) GROUP BY 1),
+        , .{items}) else "",
     });
     // The bucket asked for, as the counts it spans; one no bucket names
     // matches nothing, as an unknown split does.
@@ -1018,6 +1049,15 @@ test "browse: pages, facets, cursor, the open item, sizes, folders and compare" 
     const middle = try queryIndex(arena, &db, v1, .{ .num = "confidence", .num_from = 0.5, .num_to = 0.75 });
     try std.testing.expectEqual(@as(u64, 1), middle.matched);
     try std.testing.expectEqualStrings("img/c.png", middle.items[0].path);
+    // The list facets count against the range, as against any filter: the
+    // same as a page of c.png alone.
+    const just_c = try queryIndex(arena, &db, v1, .{ .q = "img/c.png" });
+    inline for (.{ "attr", "author", "policy" }) |name| {
+        const got = @field(middle.facets, name);
+        const want = @field(just_c.facets, name);
+        try std.testing.expectEqual(want.len, got.len);
+        for (want) |f| try std.testing.expectEqual(@as(?u64, f.count), countOf(got, f.value));
+    }
     // Other filters narrow the histogram, as they do every facet.
     const train_conf = try queryIndex(arena, &db, v1, .{ .num = "confidence", .split = "train" });
     try std.testing.expectEqual(@as(u64, 0), train_conf.facets.hist.?.bins[10]); // c.png is val
