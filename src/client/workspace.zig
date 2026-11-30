@@ -318,6 +318,10 @@ pub const AddSummary = struct {
     /// nothing was staged: cid stores files, not links, and says so
     /// before it stages half of what a folder seems to hold.
     links: []const []const u8 = &.{},
+    /// Files among the paths asked for whose names cid cannot store (a
+    /// control character in them), spelled printably. As with links, when
+    /// there are any, nothing was staged.
+    unnamed: []const []const u8 = &.{},
 };
 
 /// `cid add <paths>`: stage every added, changed and deleted file under the
@@ -349,18 +353,21 @@ fn stage(
 ) AddError!AddSummary {
     var idx = loadIndex(arena, io, ws) catch return error.CorruptLocalState;
     var tracked = loadTracked(arena, io, ws) catch return error.CorruptLocalState;
-    var links: std.ArrayList([]const u8) = .empty;
-    const files = scan.scanWorkdirLinks(arena, io, ws.items_dir, &links) catch return error.CorruptLocalState;
+    var aside: scan.Aside = .{};
+    const files = scan.scanWorkdirAside(arena, io, ws.items_dir, &aside) catch return error.CorruptLocalState;
 
     var specs = try arena.alloc([]const u8, raw_paths.len);
     for (raw_paths, 0..) |raw, i| specs[i] = normalizeSpec(raw);
 
-    // A link among what was asked for stops the add before anything is
-    // staged (`commit -a` takes tracked files only, and a link is never one).
+    // A link, or a name cid cannot store, among what was asked for stops
+    // the add before anything is staged (`commit -a` takes tracked files
+    // only, and neither is ever one).
     if (!tracked_only) {
         var asked: std.ArrayList([]const u8) = .empty;
-        for (links.items) |path| if (matchSpec(specs, path) != null) try asked.append(arena, path);
-        if (asked.items.len > 0) return .{ .links = asked.items };
+        for (aside.links.items) |path| if (matchSpec(specs, path) != null) try asked.append(arena, path);
+        var odd: std.ArrayList([]const u8) = .empty;
+        for (aside.unnamed.items) |path| if (matchSpec(specs, path) != null) try odd.append(arena, path);
+        if (asked.items.len + odd.items.len > 0) return .{ .links = asked.items, .unnamed = odd.items };
     }
 
     var matched = try arena.alloc(bool, specs.len);
@@ -628,14 +635,16 @@ pub const Status = struct {
     unstaged_deleted: []const []const u8,
     /// Symbolic links in the folder: not files to cid, so in no commit.
     links: []const []const u8 = &.{},
+    /// Files whose names cid cannot store, spelled printably: in no commit.
+    unnamed: []const []const u8 = &.{},
 };
 
 pub fn status(arena: std.mem.Allocator, io: std.Io, ws: *Workspace) !Status {
     const idx = loadIndex(arena, io, ws) catch return error.CorruptLocalState;
     const tracked = loadTracked(arena, io, ws) catch return error.CorruptLocalState;
     const head = local.loadHead(arena, io, ws.cid_dir) catch return error.CorruptLocalState;
-    var links: std.ArrayList([]const u8) = .empty;
-    const files = scan.scanWorkdirLinks(arena, io, ws.items_dir, &links) catch return error.CorruptLocalState;
+    var aside: scan.Aside = .{};
+    const files = scan.scanWorkdirAside(arena, io, ws.items_dir, &aside) catch return error.CorruptLocalState;
     const last_pushed = local.readLastPushed(arena, io, ws.cid_dir);
     const commits = local.listUnpushed(arena, io, ws.cid_dir, last_pushed) catch return error.CorruptLocalState;
 
@@ -670,7 +679,8 @@ pub fn status(arena: std.mem.Allocator, io: std.Io, ws: *Workspace) !Status {
         .unstaged_new = unstaged_new.items,
         .unstaged_modified = unstaged_modified.items,
         .unstaged_deleted = unstaged_deleted.items,
-        .links = links.items,
+        .links = aside.links.items,
+        .unnamed = aside.unnamed.items,
     };
 }
 

@@ -57,8 +57,19 @@ pub fn run(ctx: *const common.Context, args: []const [:0]const u8) common.ExitCo
 
     const dest = if (positional.items.len == 2) positional.items[1] else lastSegment(name);
     const cwd = std.Io.Dir.cwd();
+    // An empty folder of that name is taken, as git takes one; anything
+    // else there is not cid's to write into.
+    var existed = false;
     if (cwd.access(ctx.io, dest, .{})) |_| {
-        return common.fail(ctx, .usage, "'{s}' already exists here. Remove it, or run 'cid clone <address> <another-folder>'.", .{dest});
+        existed = true;
+        var there = cwd.openDir(ctx.io, dest, .{ .iterate = true }) catch
+            return common.fail(ctx, .usage, "'{s}' already exists here and is not a folder. Remove it, or run 'cid clone <address> <another-folder>'.", .{dest});
+        defer there.close(ctx.io);
+        var it = there.iterate();
+        const first = it.next(ctx.io) catch
+            return common.fail(ctx, .network, "cannot read '{s}'. Check permissions, then run 'cid clone' again.", .{dest});
+        if (first != null)
+            return common.fail(ctx, .usage, "'{s}' already exists here and is not empty. Remove it, or run 'cid clone <address> <another-folder>'.", .{dest});
     } else |_| {}
     // Access first: a refused clone leaves no folder behind.
     const remote = common.remoteFor(ctx, name, .read, address) catch |err|
@@ -72,9 +83,11 @@ pub fn run(ctx: *const common.Context, args: []const [:0]const u8) common.ExitCo
 
     const subset: workspace.Subset = .{ .split = splits.items, .class = classes.items };
     const outcome = sync.clone(ctx.arena, ctx.io, dest_dir, cache_dir, remote, address, release, format, subset) catch |err| {
-        // The folder was made by this command and holds nothing worth
-        // keeping; leaving it would make the retry say it already exists.
+        // What this command put there holds nothing worth keeping, and
+        // leaving it would make the retry say the folder is not empty. A
+        // folder that was here before (empty) is left here, empty again.
         cwd.deleteTree(ctx.io, dest) catch {};
+        if (existed) cwd.createDirPath(ctx.io, dest) catch {};
         return cloneFailed(ctx, err, name, release, format, subset);
     };
 
@@ -106,6 +119,7 @@ fn cloneFailed(
     subset: workspace.Subset,
 ) common.ExitCode {
     switch (err) {
+        error.FormatOnFileDataset => return common.fail(ctx, .usage, "'{s}' is a file dataset: it has no export formats, only its files. Run 'cid clone' without --format.", .{name}),
         error.ClassOnFileDataset => return common.fail(ctx, .usage, "'{s}' is a file dataset: it has no classes to choose. Run 'cid clone' with --split instead, or without --class.", .{name}),
         error.EmptySubset => {
             const what = subset.describe(ctx.arena) catch "that subset";

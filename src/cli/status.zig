@@ -51,8 +51,10 @@ fn print(out: *std.Io.Writer, st: workspace.Status) !void {
     if (clean) {
         try out.writeAll("nothing to commit, working folder clean\n");
         try printLinks(out, st);
+        try printUnnamed(out, st);
         return;
     }
+    defer printUnnamed(out, st) catch {};
     defer printLinks(out, st) catch {};
 
     if (st.staged.len > 0) {
@@ -79,6 +81,14 @@ fn printLinks(out: *std.Io.Writer, st: workspace.Status) !void {
     try out.writeAll("\nSymbolic links, not stored (cid stores files; copy them in with 'cp -L', or name them in .cidignore):\n");
     for (st.links[0..@min(st.links.len, 10)]) |p| try out.print("  link      {s}\n", .{p});
     if (st.links.len > 10) try out.print("  … and {d} more\n", .{st.links.len - 10});
+}
+
+/// The same for a file whose name cid cannot store: said, with the way out.
+fn printUnnamed(out: *std.Io.Writer, st: workspace.Status) !void {
+    if (st.unnamed.len == 0) return;
+    try out.writeAll("\nNot stored: a tab, a line break or another control character in the name (rename them, then 'cid add'):\n");
+    for (st.unnamed[0..@min(st.unnamed.len, 10)]) |p| try out.print("  name      {s}\n", .{p});
+    if (st.unnamed.len > 10) try out.print("  … and {d} more\n", .{st.unnamed.len - 10});
 }
 
 fn plural(n: u32) []const u8 {

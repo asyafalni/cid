@@ -66,7 +66,10 @@ pub fn run(ctx: *const common.Context, args: []const [:0]const u8) common.ExitCo
     const remote = common.remoteFor(ctx, dataset, .maintain, ws.config.address) catch |err|
         return common.noRemote(ctx, err, "cid tag");
 
-    const tagged = remote.tagWith(ctx.arena, name, sources.items, notes) catch |err| switch (err) {
+    // The branch the folder is on: its head is what gets released.
+    const head = local.loadHead(ctx.arena, ctx.io, ws.cid_dir) catch
+        return common.fail(ctx, .integrity, ".cid/ state is unreadable. Run 'cid status' for details.", .{});
+    const tagged = remote.tagOn(ctx.arena, head.branch, name, sources.items, notes) catch |err| switch (err) {
         error.ReleaseExists => return common.fail(ctx, .conflict, "release '{s}' already exists and releases never move. Run 'cid tag' with the next name, e.g. the next version number.", .{name}),
         error.BadReleaseName => return common.fail(ctx, .usage, "'{s}' is not a release name (letters, digits, dot, dash, underscore). Try something like v1.0.0.", .{name}),
         error.NothingToTag => return common.fail(ctx, .usage, "nothing to tag yet. Run 'cid push' first, then 'cid tag {s}' again.", .{name}),
@@ -81,8 +84,10 @@ pub fn run(ctx: *const common.Context, args: []const [:0]const u8) common.ExitCo
     };
 
     if (common.emitJson(ctx, result)) return .ok;
-    ctx.out.print("Release {s} created at {s}: {d} item{s}, manifest {s}…\n", .{
-        result.release, result.commit[0..13], result.items, plural(result.items), result.manifest_hash[0..12],
+    // Said when it is not main's: a release of a draft line of work.
+    const on_branch = if (std.mem.eql(u8, head.branch, "main")) "" else std.fmt.allocPrint(ctx.arena, " (branch {s})", .{head.branch}) catch "";
+    ctx.out.print("Release {s} created at {s}{s}: {d} item{s}, manifest {s}…\n", .{
+        result.release, result.commit[0..13], on_branch, result.items, plural(result.items), result.manifest_hash[0..12],
     }) catch return .network;
     for (result.trained_on, 0..) |src, n| {
         ctx.out.print("{s}{s} {s}", .{ if (n == 0) "Trained on " else ", ", src.dataset, src.release }) catch return .network;
@@ -108,7 +113,13 @@ fn listReleases(ctx: *const common.Context, ws: workspace.Workspace) common.Exit
         ctx.out.writeAll("No releases yet. Run 'cid tag v1.0.0' to make the first.\n") catch return .network;
         return .ok;
     }
-    for (releases) |r| ctx.out.print("{s}\t{s}\n", .{ r.name, r.commit[0..@min(r.commit.len, 13)] }) catch return .network;
+    // A release made on a branch says so: it is a draft's, and not what a
+    // plain `cid clone` takes.
+    for (releases) |r| {
+        ctx.out.print("{s}\t{s}", .{ r.name, r.commit[0..@min(r.commit.len, 13)] }) catch return .network;
+        if (!std.mem.eql(u8, r.branch, "main")) ctx.out.print("\t(branch {s})", .{r.branch}) catch return .network;
+        ctx.out.writeAll("\n") catch return .network;
+    }
     return .ok;
 }
 

@@ -46,6 +46,22 @@ pub fn run(ctx: *const common.Context, args: []const [:0]const u8) common.ExitCo
         });
     }
 
+    // Nor is a file whose name cannot be stored: named, and nothing staged.
+    if (summary.unnamed.len > 0) {
+        const shown = summary.unnamed[0..@min(summary.unnamed.len, 3)];
+        const names = std.mem.join(ctx.arena, "', '", shown) catch return .network;
+        const more = if (summary.unnamed.len > shown.len)
+            std.fmt.allocPrint(ctx.arena, " and {d} more", .{summary.unnamed.len - shown.len}) catch return .network
+        else
+            "";
+        return common.fail(ctx, .usage, "{d} of these files {s} a tab, a line break or another control character in {s} name ('{s}'{s}), which cid cannot store: nothing was staged. " ++
+            "Rename {s}, then run 'cid add' again.", .{
+            summary.unnamed.len,                              if (summary.unnamed.len == 1) "has" else "have",
+            if (summary.unnamed.len == 1) "its" else "their", names,
+            more,                                             if (summary.unnamed.len == 1) "it" else "them",
+        });
+    }
+
     const total = summary.staged_adds + summary.staged_deletes;
     if (common.emitJson(ctx, summary)) return .ok;
     if (total == 0) {

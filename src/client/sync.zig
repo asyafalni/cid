@@ -27,6 +27,7 @@ pub const Error = error{
     ExportFailed,
     /// `--class` on a file dataset, which has no structured annotations.
     ClassOnFileDataset,
+    FormatOnFileDataset,
     /// A subset that matches no item at the chosen position.
     EmptySubset,
     UnpushedCommits,
@@ -38,6 +39,9 @@ pub const Error = error{
 pub const PushOutcome = struct {
     pushed_commits: u32 = 0,
     uploaded_files: u32 = 0,
+    /// Commits the server already held, from a push cut short after it
+    /// was recorded there: counted as pushed now, and not sent again.
+    settled: u32 = 0,
 };
 
 /// Uploads unpushed local commits: content first (only what the server
@@ -52,20 +56,29 @@ pub fn push(
     remote: *const Remote,
 ) Error!PushOutcome {
     const head = local.loadHead(arena, io, ws.cid_dir) catch return error.CorruptLocalState;
-    const last_pushed = local.readLastPushed(arena, io, ws.cid_dir);
-    const newest_first = local.listUnpushed(arena, io, ws.cid_dir, last_pushed) catch
-        return error.CorruptLocalState;
-    if (newest_first.len == 0) return .{};
-    // Oldest first for the wire.
-    const unpushed = try arena.alloc(local.Commit, newest_first.len);
-    for (unpushed, 0..) |*slot, i| slot.* = newest_first[newest_first.len - 1 - i];
+    if ((local.listUnpushed(arena, io, ws.cid_dir, local.readLastPushed(arena, io, ws.cid_dir)) catch
+        return error.CorruptLocalState).len == 0) return .{};
 
     // The dataset may not exist on the server yet (init is local in this
     // build): create it from the folder's configuration.
-    _ = remote.head(arena, head.branch) catch |err| switch (err) {
-        error.NoSuchDataset => try remote.createDataset(arena, ws.config.git_url),
+    const server_head: ?[]const u8 = remote.head(arena, head.branch) catch |err| switch (err) {
+        error.NoSuchDataset => made: {
+            try remote.createDataset(arena, ws.config.git_url);
+            break :made null;
+        },
         else => return err,
     };
+    // A push cut short after the server recorded it: those commits are
+    // the server's already, and only the rest is sent.
+    var outcome: PushOutcome = .{};
+    if (server_head) |at| outcome.settled = try settle(arena, io, ws, remote, head.branch, at);
+    const last_pushed = local.readLastPushed(arena, io, ws.cid_dir);
+    const newest_first = local.listUnpushed(arena, io, ws.cid_dir, last_pushed) catch
+        return error.CorruptLocalState;
+    if (newest_first.len == 0) return outcome;
+    // Oldest first for the wire.
+    const unpushed = try arena.alloc(local.Commit, newest_first.len);
+    for (unpushed, 0..) |*slot, i| slot.* = newest_first[newest_first.len - 1 - i];
 
     // Unique hashes across the unpushed adds, with their sizes (a map: a
     // push of 100k files must not compare every hash with every other).
@@ -79,7 +92,6 @@ pub fn push(
         }
     }
 
-    var outcome: PushOutcome = .{};
     // Whatever the server already holds, whole files and the pieces of a
     // large one alike, is not asked for: re-running a push that stopped
     // half-way through a file carries on from there. Asked in chunks of
@@ -172,6 +184,9 @@ pub fn clone(
 ) Error!CloneOutcome {
     const info = try remote.info(arena);
     if (subset.class.len > 0 and !std.mem.eql(u8, info.kind, "annotated")) return error.ClassOnFileDataset;
+    // A format asked of a dataset that has none was taken in silence, and
+    // the folder then remembered a format it never had.
+    if (want_format) |f| if (!std.mem.eql(u8, f, "files") and !std.mem.eql(u8, info.kind, "annotated")) return error.FormatOnFileDataset;
     const format: []const u8 = want_format orelse
         (if (std.mem.eql(u8, info.kind, "annotated")) info.default_format else "files");
     const head_commit = (try remote.head(arena, "main")) orelse return error.EmptyDataset;
@@ -188,9 +203,14 @@ pub fn clone(
             }
         }
         if (at_release == null) return error.NoSuchRelease;
-    } else if (releases.len > 0) {
-        at_commit = releases[0].commit; // newest first
-        at_release = releases[0].name;
+    } else for (releases) |r| {
+        // The newest release made on main (newest first). One made on a
+        // branch is a draft's: cloned by name, never by default, so nobody
+        // who asked for "the dataset" is handed work in progress.
+        if (!std.mem.eql(u8, r.branch, "main")) continue;
+        at_commit = r.commit;
+        at_release = r.name;
+        break;
     }
 
     const position = try subsetItems(arena, remote, subset, at_commit);
@@ -240,6 +260,9 @@ pub fn pull(
 ) Error!PullOutcome {
     const head = local.loadHead(arena, io, ws.cid_dir) catch return error.CorruptLocalState;
     const server_head = (try remote.head(arena, head.branch)) orelse return error.EmptyDataset;
+    // Commits of this folder the server recorded in a push that was cut
+    // short are its history, not something to replay on top of itself.
+    _ = try settle(arena, io, ws, remote, head.branch, server_head);
     if (head.commit) |c| {
         if (std.mem.eql(u8, &c.toString(), server_head)) {
             deletePullState(io, ws);
@@ -521,6 +544,42 @@ fn clearCommitFiles(io: std.Io, ws: *workspace.Workspace) void {
     }
 }
 
+/// Local commits the server already holds, made the server's here too:
+/// how many. A push is recorded on the server in one transaction, and only
+/// then noted in `.cid/` (invariant 16): killed in between, the folder
+/// still called its commits unpushed, `cid push` was refused as behind
+/// ("someone pushed since you pulled"), `cid pull` found nothing new, and
+/// no command got out of it. Local and server commits share their ids, so
+/// a local commit at the server's head, or in its history, is one that
+/// push recorded: it and everything before it are pushed.
+fn settle(arena: std.mem.Allocator, io: std.Io, ws: *workspace.Workspace, remote: *const Remote, branch: []const u8, server_head: []const u8) Error!u32 {
+    const last_pushed = local.readLastPushed(arena, io, ws.cid_dir);
+    if (last_pushed) |at| if (std.mem.eql(u8, at, server_head)) return 0; // nothing recorded since
+    const newest_first = local.listUnpushed(arena, io, ws.cid_dir, last_pushed) catch return error.CorruptLocalState;
+    if (newest_first.len == 0) return 0;
+    // The usual case costs no request: the server's head is the last
+    // commit of the push that was cut short.
+    var found: ?usize = null;
+    for (newest_first, 0..) |c, i| if (std.mem.eql(u8, &c.id.toString(), server_head)) {
+        found = i;
+        break;
+    };
+    // Someone pushed after it: look for it in the branch's history.
+    if (found == null) {
+        const theirs = try remote.log(arena, branch);
+        var held: std.StringHashMapUnmanaged(void) = .empty;
+        for (theirs) |c| try held.put(arena, c.id, {});
+        for (newest_first, 0..) |c, i| if (held.contains(&c.id.toString())) {
+            found = i;
+            break;
+        };
+    }
+    const at = found orelse return 0;
+    local.writeLastPushed(io, ws.cid_dir, &newest_first[at].id.toString()) catch return error.CorruptLocalState;
+    for (newest_first[at..]) |c| deleteCommitFile(io, ws, c.id);
+    return @intCast(newest_first.len - at);
+}
+
 fn deleteCommitFile(io: std.Io, ws: *workspace.Workspace, id: anytype) void {
     var buf: [64]u8 = undefined;
     const name = std.fmt.bufPrint(&buf, "commits/{s}", .{&id.toString()}) catch return;
@@ -649,30 +708,95 @@ fn materialize(
         }
     }
 
-    // Place changed and new files; drop vanished ones; rebuild tracked.
-    var changed: u32 = 0;
-    var new_tracked = index_mod.Tracked.init(arena);
+    // Before anything is touched: a new file's place may be taken by a
+    // folder, or one of its folders by a file, that this move does not
+    // itself remove (something untracked, or a tracked file that stays).
+    // That is the person's to move, and said while the folder is whole.
     for (items) |item| {
         const unchanged = if (tracked.get(item.path)) |t| std.mem.eql(u8, &t.hash_hex, item.hash) else false;
+        if (unchanged) continue;
+        // Files on disk under `item.path/`: the scan is sorted, so they sit
+        // together, from the first path not below `item.path/`.
+        const under = try std.fmt.allocPrint(arena, "{s}/", .{item.path});
+        var lo: usize = 0;
+        var hi: usize = files.len;
+        while (lo < hi) {
+            const mid = lo + (hi - lo) / 2;
+            if (std.mem.order(u8, files[mid].path, under) == .lt) lo = mid + 1 else hi = mid;
+        }
+        while (lo < files.len and std.mem.startsWith(u8, files[lo].path, under)) : (lo += 1) {
+            const leaving = tracked.get(files[lo].path) != null and findState(items, files[lo].path) == null;
+            if (!leaving) return error.LocalChangesInTheWay;
+        }
+        // A file on disk where one of its folders must be.
+        var parent: []const u8 = item.path;
+        while (std.mem.lastIndexOfScalar(u8, parent, '/')) |sep| {
+            parent = parent[0..sep];
+            if (findFile(files, parent) == null) continue;
+            const leaving = tracked.get(parent) != null and findState(items, parent) == null;
+            if (!leaving) return error.LocalChangesInTheWay;
+        }
+    }
+
+    // Drop vanished files first, and the folders they leave empty: a path
+    // that was a file in one version and a folder in the other (`a.txt`,
+    // then `a.txt/part`) can only be placed once the old shape is gone.
+    // Placed first, the new file met the old folder, and a checkout
+    // between such versions stopped half done, blaming a hash check.
+    var changed: u32 = 0;
+    for (tracked.items()) |t| {
+        if (findState(items, t.path) == null) {
+            ws.items_dir.deleteFile(io, t.path) catch {};
+            var parent: []const u8 = t.path;
+            while (std.mem.lastIndexOfScalar(u8, parent, '/')) |sep| {
+                parent = parent[0..sep];
+                ws.items_dir.deleteDir(io, parent) catch break;
+            }
+            changed += 1;
+        }
+    }
+    // What is still in a new file's way is not cid's to remove: a folder
+    // where the file goes, or a file where one of its folders goes, holding
+    // or being something this folder's history never had.
+    for (items) |item| {
+        const unchanged = if (tracked.get(item.path)) |t| std.mem.eql(u8, &t.hash_hex, item.hash) else false;
+        if (unchanged) continue;
+        if (ws.items_dir.statFile(io, item.path, .{})) |st| {
+            if (st.kind == .directory) return error.LocalChangesInTheWay;
+        } else |_| {}
+        var parent: []const u8 = item.path;
+        while (std.mem.lastIndexOfScalar(u8, parent, '/')) |sep| {
+            parent = parent[0..sep];
+            const st = ws.items_dir.statFile(io, parent, .{}) catch continue;
+            if (st.kind != .directory) return error.LocalChangesInTheWay;
+            break; // a folder here means its own parents are folders too
+        }
+    }
+
+    // Place changed and new files; rebuild tracked.
+    var new_tracked = index_mod.Tracked.init(arena);
+    for (items) |item| {
+        const before = tracked.get(item.path);
+        const unchanged = if (before) |t| std.mem.eql(u8, &t.hash_hex, item.hash) else false;
         if (!unchanged) {
             try remote_mod.placeFromCache(io, cache_dir, item.hash, ws.items_dir, item.path);
             changed += 1;
         }
-        const stat = ws.items_dir.statFile(io, item.path, .{}) catch return error.CorruptLocalState;
-        var entry: index_mod.TrackedEntry = .{
-            .path = item.path,
-            .hash_hex = undefined,
-            .size = stat.size,
-            .mtime_ns = @intCast(stat.mtime.nanoseconds),
-        };
+        var entry: index_mod.TrackedEntry = .{ .path = item.path, .hash_hex = undefined, .size = 0, .mtime_ns = 0 };
+        if (ws.items_dir.statFile(io, item.path, .{})) |stat| {
+            entry.size = stat.size;
+            entry.mtime_ns = @intCast(stat.mtime.nanoseconds);
+        } else |_| {
+            // Untouched by this move and deleted here by hand: it stays
+            // deleted, a local change `cid status` goes on showing, not a
+            // reason to call the folder's state unreadable.
+            const t = before orelse return error.CorruptLocalState;
+            if (!unchanged) return error.CorruptLocalState;
+            entry.size = t.size;
+            entry.mtime_ns = t.mtime_ns;
+        }
         @memcpy(&entry.hash_hex, item.hash);
         new_tracked.put(entry) catch return error.CorruptLocalState;
-    }
-    for (tracked.items()) |t| {
-        if (findState(items, t.path) == null) {
-            ws.items_dir.deleteFile(io, t.path) catch {};
-            changed += 1;
-        }
     }
 
     saveTracked(arena, io, ws, &new_tracked) catch return error.CorruptLocalState;

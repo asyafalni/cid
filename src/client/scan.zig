@@ -18,17 +18,45 @@ pub const Error = error{BadPath} || std.mem.Allocator.Error ||
     std.Io.Dir.SelectiveWalker.Error || std.Io.Dir.StatFileError;
 
 pub fn scanWorkdir(arena: std.mem.Allocator, io: std.Io, work_dir: std.Io.Dir) Error![]FileInfo {
-    return scanWorkdirLinks(arena, io, work_dir, null);
+    return scanWorkdirAside(arena, io, work_dir, null);
 }
 
-/// The same scan, also naming in `links` every symbolic link it met (and
-/// `.cidignore` does not leave out), sorted. cid stores files, never
-/// links, and a link is not followed: what it points at may be another
-/// tool's read-only store, or a folder that leads back here. So a link is
-/// never a file to this scan; it is said, by `cid add` and `cid status`,
-/// never dropped in silence (a DVC folder checked out as links once
-/// imported as an empty dataset).
-pub fn scanWorkdirLinks(arena: std.mem.Allocator, io: std.Io, work_dir: std.Io.Dir, links: ?*std.ArrayList([]const u8)) Error![]FileInfo {
+/// What a scan sets aside instead of listing as files, each sorted: said
+/// by `cid add` and `cid status`, never dropped in silence and never an
+/// error of the whole folder.
+pub const Aside = struct {
+    /// Symbolic links (cid stores files, never links).
+    links: std.ArrayList([]const u8) = .empty,
+    /// Files whose names cid cannot store: a tab, a line break or another
+    /// control character in the path (its own lists are lines of
+    /// tab-separated fields, and such a name is nearly always a mistake).
+    /// Each is spelled so it can be printed (`printable`).
+    unnamed: std.ArrayList([]const u8) = .empty,
+};
+
+/// A path with its control characters spelled out (`\t`, `\n`, `\x1b`),
+/// so a name that cannot be stored can still be shown, on one line.
+pub fn printable(arena: std.mem.Allocator, path: []const u8) std.mem.Allocator.Error![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    for (path) |ch| switch (ch) {
+        '\t' => try out.appendSlice(arena, "\\t"),
+        '\n' => try out.appendSlice(arena, "\\n"),
+        '\r' => try out.appendSlice(arena, "\\r"),
+        else => if (ch < 0x20 or ch == 0x7f) try out.print(arena, "\\x{x:0>2}", .{ch}) else try out.append(arena, ch),
+    };
+    return out.items;
+}
+
+/// The same scan, also naming in `aside` what it met and does not list
+/// (and `.cidignore` does not leave out). cid stores files, never links,
+/// and a link is not followed: what it points at may be another tool's
+/// read-only store, or a folder that leads back here. So a link is never
+/// a file to this scan; it is said, by `cid add` and `cid status`, never
+/// dropped in silence (a DVC folder checked out as links once imported as
+/// an empty dataset). A file whose name holds a control character is set
+/// aside the same way: one such file anywhere in the folder used to fail
+/// every scan, and `cid status` then called `.cid/` unreadable.
+pub fn scanWorkdirAside(arena: std.mem.Allocator, io: std.Io, work_dir: std.Io.Dir, aside: ?*Aside) Error![]FileInfo {
     var out: std.ArrayList(FileInfo) = .empty;
     const ignore = loadIgnore(arena, io, work_dir);
 
@@ -44,7 +72,10 @@ pub fn scanWorkdirLinks(arena: std.mem.Allocator, io: std.Io, work_dir: std.Io.D
             },
             .file => {
                 if (ignored(ignore, entry.path)) continue;
-                if (!index_mod.validPath(entry.path)) return error.BadPath;
+                if (!index_mod.validPath(entry.path)) {
+                    if (aside) |a| try a.unnamed.append(arena, try printable(arena, entry.path));
+                    continue;
+                }
                 const stat = try entry.dir.statFile(io, entry.basename, .{});
                 try out.append(arena, .{
                     .path = try arena.dupe(u8, entry.path),
@@ -52,17 +83,17 @@ pub fn scanWorkdirLinks(arena: std.mem.Allocator, io: std.Io, work_dir: std.Io.D
                     .mtime_ns = @intCast(stat.mtime.nanoseconds),
                 });
             },
-            .sym_link => if (links) |list| {
+            .sym_link => if (aside) |a| {
                 if (ignored(ignore, entry.path) or ignoredDir(ignore, entry.path)) continue;
-                try list.append(arena, try arena.dupe(u8, entry.path));
+                try a.links.append(arena, try arena.dupe(u8, entry.path));
             },
             else => {}, // sockets, devices and the like are no dataset's files
         }
     }
 
-    if (links) |list| std.mem.sort([]const u8, list.items, {}, struct {
-        fn less(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
+    if (aside) |a| inline for (.{ &a.links, &a.unnamed }) |list| std.mem.sort([]const u8, list.items, {}, struct {
+        fn less(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
         }
     }.less);
     std.mem.sort(FileInfo, out.items, {}, lessThan);
@@ -156,15 +187,42 @@ test "scan names symbolic links, to a file or a folder, and never follows one; .
 
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
-    var links: std.ArrayList([]const u8) = .empty;
-    const files = try scanWorkdirLinks(arena_state.allocator(), io, tmp.dir, &links);
+    var aside: Aside = .{};
+    const files = try scanWorkdirAside(arena_state.allocator(), io, tmp.dir, &aside);
     // The one real file, once: not again through either link.
     try std.testing.expectEqual(@as(usize, 1), files.len);
     try std.testing.expectEqualStrings("real/a.bin", files[0].path);
+    const links = aside.links;
     try std.testing.expectEqual(@as(usize, 3), links.items.len);
     try std.testing.expectEqualStrings("a-link.bin", links.items[0]);
     try std.testing.expectEqualStrings("dangling", links.items[1]);
     try std.testing.expectEqualStrings("folder-link", links.items[2]);
+    try std.testing.expectEqual(@as(usize, 0), aside.unnamed.items.len);
+}
+
+test "a file whose name holds a control character is set aside, by a printable name, and the scan goes on" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "sub");
+    try tmp.dir.writeFile(io, .{ .sub_path = "good.txt", .data = "g" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "tab\there.txt", .data = "t" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "sub/new\nline.txt", .data = "n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bell\x07.txt", .data = "b" });
+
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    var aside: Aside = .{};
+    const files = try scanWorkdirAside(arena_state.allocator(), io, tmp.dir, &aside);
+    // One such file used to fail the whole scan (and every command with it).
+    try std.testing.expectEqual(@as(usize, 1), files.len);
+    try std.testing.expectEqualStrings("good.txt", files[0].path);
+    try std.testing.expectEqual(@as(usize, 3), aside.unnamed.items.len);
+    try std.testing.expectEqualStrings("bell\\x07.txt", aside.unnamed.items[0]);
+    try std.testing.expectEqualStrings("sub/new\\nline.txt", aside.unnamed.items[1]);
+    try std.testing.expectEqualStrings("tab\\there.txt", aside.unnamed.items[2]);
+    // Without anyone to tell, they are simply not files (a pull's scan).
+    try std.testing.expectEqual(@as(usize, 1), (try scanWorkdir(arena_state.allocator(), io, tmp.dir)).len);
 }
 
 test "scan finds nested files, skips .cid, sorts by path" {

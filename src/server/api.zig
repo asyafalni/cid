@@ -653,7 +653,9 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         "  (SELECT string_agg(ac.display_name, '\n' ORDER BY ac.display_name) FROM access o " ++
         "   JOIN accounts ac ON ac.account_id = o.account_id " ++
         "   WHERE o.dataset_id = d.dataset_id AND o.level = 'maintain') AS owners, " ++
+        // Main's newest release: a branch's is a draft's, not the card's.
         "  (SELECT r.name FROM refs r WHERE r.dataset_id = d.dataset_id AND r.kind = 'release' " ++
+        "   AND EXISTS (SELECT 1 FROM commits mc WHERE mc.commit_id = r.commit_id AND mc.branch = 'main') " ++
         "   ORDER BY r.commit_id DESC LIMIT 1) AS latest_release, " ++
         // For search (roadmap U17): the newest release's notes and main's
         // newest commit messages, each cut short, since the listing goes to
@@ -3386,9 +3388,13 @@ fn releases(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dataset) 
         name: []const u8,
         commit: []const u8,
         manifest_hash: []const u8,
+        /// The branch its commit was made on. A release is of the commit
+        /// its maker was at, as a git tag is; only main's are a default.
+        branch: []const u8,
     };
-    const list = deps.db.raw(Entry, scope, "SELECT name, commit_id::text AS commit, encode(manifest_hash, 'hex') AS manifest_hash FROM refs " ++
-        "WHERE dataset_id = $1::uuid AND kind = 'release' ORDER BY commit_id DESC", .{ds.id}) catch return error.Db;
+    const list = deps.db.raw(Entry, scope, "SELECT r.name, r.commit_id::text AS commit, encode(r.manifest_hash, 'hex') AS manifest_hash, c.branch " ++
+        "FROM refs r JOIN commits c ON c.commit_id = r.commit_id " ++
+        "WHERE r.dataset_id = $1::uuid AND r.kind = 'release' ORDER BY r.commit_id DESC", .{ds.id}) catch return error.Db;
     return json(arena, .ok, .{ .releases = list });
 }
 
@@ -3410,8 +3416,11 @@ fn resolveVersion(arena: std.mem.Allocator, deps: *Deps, scope: anytype, ds: Dat
                 "WHERE commit_id = $1::uuid AND dataset_id = $2::uuid", .{ r, ds.id }) catch return error.Db;
         break :blk deps.db.rawOne(Found, scope, "SELECT commit_id::text AS commit, name, kind FROM refs " ++
             "WHERE dataset_id = $1::uuid AND name = $2 ORDER BY (kind = 'release') DESC LIMIT 1", .{ ds.id, r }) catch return error.Db;
-    } else deps.db.rawOne(Found, scope, "SELECT commit_id::text AS commit, name, kind FROM refs " ++
-        "WHERE dataset_id = $1::uuid AND (kind = 'release' OR name = 'main') ORDER BY (kind = 'release') DESC, commit_id DESC LIMIT 1", .{ds.id}) catch return error.Db;
+    } else deps.db.rawOne(Found, scope, "SELECT r.commit_id::text AS commit, r.name, r.kind FROM refs r " ++
+        // The default is the newest release made on main: one made on a
+        // branch is a draft's, reached by its name, never handed out unasked.
+        "WHERE r.dataset_id = $1::uuid AND ((r.kind = 'release' AND EXISTS (SELECT 1 FROM commits mc WHERE mc.commit_id = r.commit_id AND mc.branch = 'main')) OR r.name = 'main') " ++
+        "ORDER BY (r.kind = 'release') DESC, r.commit_id DESC LIMIT 1", .{ds.id}) catch return error.Db;
     const v = found orelse return errorResponse(arena, .not_found, if (rev) |r|
         try std.fmt.allocPrint(arena, "{s} has no release, branch or commit '{s}'", .{ ds.name, r })
     else

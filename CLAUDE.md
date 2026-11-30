@@ -326,7 +326,7 @@ makes every change between versions visible).
 | **local commit** | A commit not yet pushed; lives only in `.cid/` until `cid push` |
 | **push** | Uploading local commits and their new files; accepted only on top of the server's latest commit |
 | **branch** | A draft line of work. Always starts from `main` |
-| **release** | A tag on a commit, e.g. `v4.2.0`. Never moves. Has a manifest |
+| **release** | A tag on a commit, e.g. `v4.2.0`. Never moves. Has a manifest. `cid tag` releases the commit the folder's branch is at, as git tags the commit one is on; a release made on a branch other than `main` is a draft's, reached by its name and never the default of `cid clone` |
 | **manifest** | The canonical listing of every item (path, item_id, hash, size, split) and annotation in a release, hashed (`manifest_hash`) and stored as `manifests/<dataset_id>/<commit_id>.manifest` |
 | **dataset path** | The dataset's full name, like a GitLab project path: `your-org/datasets/person-vehicle` |
 | **address** | Where to reach a dataset, git-style: `cid@cidhub.com:your-org/datasets/person-vehicle` (a trailing `.cid` is accepted and ignored) |
@@ -658,7 +658,7 @@ Everyday (shown by `cid help`):
 | `cid status` | Branch, staged and unstaged changes, unpushed commits, subset, pending conflicts (offline) |
 | `cid log` | The folder's branch, newest first: unpushed commits marked, then the server's, releases named (and marked "not in git yet" until the dataset repository has them) |
 | `cid diff [<a>] [<b>]` | What changed; no arguments = unstaged edits, `--staged` = staged |
-| `cid add <path>...` | Stage added, changed and deleted files (`cid add .` for everything). A symbolic link among them is refused by name, and nothing is staged: cid stores files, not links |
+| `cid add <path>...` | Stage added, changed and deleted files (`cid add .` for everything). A symbolic link among them is refused by name, and nothing is staged: cid stores files, not links. So is a file whose name holds a tab, a line break or another control character: cid cannot store such a name, and says to rename it |
 | `cid restore [--staged] <path>` | Unstage (`--staged`) or throw away local edits |
 | `cid commit -m <msg> [-a]` | Save staged changes as a local commit; `-a` first stages every change to tracked files (new files need `add`, as in git) |
 | `cid push` | Upload local commits and their new files; resumes if interrupted |

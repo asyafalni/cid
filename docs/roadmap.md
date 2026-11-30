@@ -96,7 +96,37 @@ its path across datasets, U17's last part, parked 2026-11-28).
      without them and reads the file. At 1M items, ReleaseSafe: the first
      unfiltered page 0.45 s, each one after 0.14 s, the same bytes. Filtered
      pages are as they were (a split filter 0.35 s).
-  5. Item 11, the staging trial, last.
+  5. A bug hunt in the CLI (2026-11-30, asked for by the owner before the trial):
+     the everyday commands driven by hand at their edges, against a server of
+     their own. A full round trip held with spaces, accents, quotes, a leading
+     dash, a 200-character name, a trailing space and an empty file. Found and
+     fixed, each now a check in `tests/usability.sh`:
+     - a file with a tab or a line break in its name, anywhere in the folder,
+       made `cid status` and `cid add` call `.cid/` unreadable; add now refuses
+       it by name and status lists it, spelled out;
+     - a checkout or pull between versions where a path is a file in one and a
+       folder in the other stopped half done, blaming a hash check (the new
+       files were placed before the old were removed); the old shape goes
+       first, something of the person's own in the way is refused before
+       anything is touched, and a tracked file deleted by hand no longer makes
+       a switch call `.cid/` unreadable;
+     - a push killed after the server had recorded it left the folder stuck for
+       good: push refused as behind, pull found nothing new. Local and server
+       commits share their ids, so push and pull now see such a commit at the
+       server's head, or in its history, and count it pushed;
+     - `cid clone` refused an existing empty folder (git takes one), and took
+       `--format` on a file dataset in silence.
+     - `cid tag` in a folder on a branch released main's head, in silence, not
+       the commit the folder was at (the CLI named no branch to the server).
+       Decided with the owner the same day, as git does it: it releases the
+       branch's commit and says "(branch work)"; and since `cid clone` takes
+       the newest release, that default (the CLI's, the dashboard card's and
+       the MCP door's) is now the newest release made on `main`, so a draft is
+       cloned by its name and never handed out unasked.
+     Seen and left: `.cidignore` knows exact paths, `dir/` and `*.ext` only, and
+     a line it does not know (`!keep`, `/build/`, `**/x`) is ignored without a
+     word; worth a line in `cid status` if anyone trips on it.
+  6. Item 11, the staging trial, last.
 - **The first release, v0.1.0, tagged 2026-11-30.**
   `CHANGELOG.md` says what v0.1.0 holds, the security fix of 2026-11-27 among it.
   A scan of the whole history before the repo goes public found no secret: no

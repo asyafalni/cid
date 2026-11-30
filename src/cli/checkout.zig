@@ -57,7 +57,7 @@ pub fn run(ctx: *const common.Context, args: []const [:0]const u8) common.ExitCo
 
     const changed = sync.checkout(ctx.arena, ctx.io, &ws, cache_dir, remote, branch, commit_id, move_root) catch |err| switch (err) {
         error.UnpushedCommits => return common.fail(ctx, .conflict, "you have local commits not pushed; switching would hide them. Run 'cid push' first.", .{}),
-        error.LocalChangesInTheWay => return common.fail(ctx, .conflict, "local edits would be overwritten. Commit them ('cid commit -a -m \"...\"') or move them aside, then run 'cid checkout' again.", .{}),
+        error.LocalChangesInTheWay => return common.fail(ctx, .conflict, "local edits would be overwritten, or a file of your own sits where this version puts something else. Commit them ('cid commit -a -m \"...\"') or move them aside, then run 'cid checkout' again.", .{}),
         error.NoSuchDataset => return common.fail(ctx, .usage, "no such commit here. Run 'cid log' to list commits.", .{}),
         error.AccessDenied => return common.denied(ctx, "cid checkout"),
         error.ServerUnreachable => return common.fail(ctx, .network, "cannot reach the server. Check CID_SERVER, then run 'cid checkout' again.", .{}),

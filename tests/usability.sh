@@ -132,6 +132,17 @@ case "$("$CID" status 2>&1)" in
     *) say "ok: the refused add staged nothing" ;;
 esac
 rm a-link.txt
+# Nor is a file whose name holds a tab or a line break: cid cannot store
+# such a name. One anywhere in the folder used to make status and add call
+# .cid/ unreadable; now add refuses it by name, and status goes on working.
+odd="$(printf 'tab\there.txt')"
+echo "odd" > "$odd"
+expect_code 1 "add with a tab in a file's name"  "$CID" add .
+case "$("$CID" status 2>&1)" in
+    *'name      tab\there.txt'*) say "ok: status lists the name it cannot store, spelled out" ;;
+    *) say "FAIL: status does not list a file whose name holds a tab"; say "     got: $("$CID" status 2>&1)"; fails=$((fails+1)) ;;
+esac
+rm "$odd"
 expect_ok   "add ."   "$CID" add .
 expect_hint "commit without a message"        "$CID" commit
 expect_ok   "commit"  "$CID" commit -m "first"
@@ -226,6 +237,16 @@ expect_ok   "clone (gets the newest release)" "$CID" clone "cid@127.0.0.1:$DS" r
 expect_hint "clone onto an existing folder"   "$CID" clone "cid@127.0.0.1:$DS" reader
 expect_hint "clone a dataset that is not there" "$CID" clone "cid@127.0.0.1:usability/datasets/nope"
 expect_hint "--class on a file dataset"       "$CID" clone "cid@127.0.0.1:$DS" sub1 --class person
+# A format asked of a file dataset is said, not taken in silence; an empty
+# folder of the clone's name is used, as git uses one, and is still there,
+# empty, when the clone is refused.
+mkdir made-first
+expect_hint "--format on a file dataset"      "$CID" clone "cid@127.0.0.1:$DS" made-first --format yolo
+if [ -d made-first ] && [ -z "$(ls -A made-first)" ]; then say "ok: a refused clone leaves an empty folder that was there empty"
+else say "FAIL: a refused clone into an existing empty folder removed or filled it"; fails=$((fails+1)); fi
+expect_ok   "clone into an existing empty folder" "$CID" clone "cid@127.0.0.1:$DS" made-first
+if [ "$(cat made-first/b.txt 2>/dev/null)" = "two" ]; then say "ok: and it holds the release"
+else say "FAIL: the clone into an empty folder is missing b.txt"; fails=$((fails+1)); fi
 expect_hint "a subset that matches nothing"   "$CID" clone "cid@127.0.0.1:$DS" sub2 --split train
 if [ -e sub2 ]; then say "FAIL: a refused clone left its folder behind"; fails=$((fails+1)); else say "ok: a refused clone leaves no folder"; fi
 expect_hint "--split with no name"            "$CID" clone "cid@127.0.0.1:$DS" sub3 --split
@@ -403,6 +424,23 @@ expect_ok   "Alice opens a branch"               "$CID" branch rework
 expect_ok   "Alice switches to it"               "$CID" checkout rework
 echo "from the branch" > shared.txt
 expect_ok   "Alice commits and pushes on it"     sh -c "'$CID' commit -am 'rework shared' >/dev/null && '$CID' push"
+# A release made on a branch is of the commit she is at, as a git tag is
+# (it used to be, silently, one of main's head); said in its line, listed
+# as a branch's, and never what a plain clone takes.
+case "$("$CID" tag draft-1 2>&1)" in
+    *"(branch rework)"*) say "ok: a release made on a branch is the branch's, and says so" ;;
+    *) say "FAIL: cid tag on a branch"; fails=$((fails+1)) ;;
+esac
+case "$("$CID" tag 2>&1)" in
+    *"draft-1"*"(branch rework)"*) say "ok: and is listed as the branch's" ;;
+    *) say "FAIL: cid tag does not list draft-1 as a branch's release"; fails=$((fails+1)) ;;
+esac
+case "$(cd "$WORK" && "$CID" clone "cid@127.0.0.1:$DS" not-a-draft 2>&1)" in
+    *"draft-1"*) say "FAIL: a plain clone took a branch's release"; fails=$((fails+1)) ;;
+    *"Cloned"*) say "ok: a plain clone takes main's newest release, not the draft" ;;
+    *) say "FAIL: clone after a branch's release"; fails=$((fails+1)) ;;
+esac
+expect_ok   "the draft is cloned by its name"    sh -c "cd '$WORK' && '$CID' clone 'cid@127.0.0.1:$DS' the-draft --release draft-1"
 cd "$WORK/bob"; "$CID" pull >/dev/null; echo "main moved" > shared.txt
 expect_ok   "main moves meanwhile"               sh -c "'$CID' commit -am 'main shared' >/dev/null && '$CID' push"
 cd "$WORK/alice"
@@ -414,6 +452,84 @@ cd "$WORK/bob"
 expect_ok   "Bob pulls the merge"                "$CID" pull
 if [ "$(cat shared.txt)" = "from the branch" ]; then say "ok: main holds the branch's shared.txt"
 else say "FAIL: main holds '$(cat shared.txt)' after the merge"; fails=$((fails+1)); fi
+
+# --- a path that is a file in one release and a folder in the next -----------
+# Switching between them, either way, and pulling across the change: the
+# old shape goes before the new one is placed. (Placed first, the file met
+# the folder, and checkout stopped half done, blaming a hash check.)
+cd "$WORK/alice"
+# Her folder is still on the branch she merged: back to main, at its head.
+expect_ok   "Alice returns to main"              sh -c "'$CID' checkout main && '$CID' pull"
+echo "a file" > thing && mkdir -p crate && echo "in a folder" > crate/x.txt
+expect_ok   "commit: thing is a file, crate a folder" sh -c "'$CID' add . && '$CID' commit -m 'shapes, first' && '$CID' push && '$CID' tag shape-1"
+mv thing t && mkdir thing && mv t thing/part.txt
+mv crate/x.txt cx && rmdir crate && mv cx crate
+expect_ok   "commit: thing is a folder, crate a file" sh -c "'$CID' add . && '$CID' commit -m 'shapes, swapped' && '$CID' push && '$CID' tag shape-2"
+expect_ok   "checkout back across the swap"          "$CID" checkout shape-1
+if [ -f thing ] && [ -f crate/x.txt ]; then say "ok: the file is a file again, the folder a folder"
+else say "FAIL: after the checkout, thing and crate are not as shape-1 had them"; fails=$((fails+1)); fi
+expect_ok   "and clean"                              sh -c "'$CID' status | grep -q 'working folder clean'"
+expect_ok   "checkout forward across it"             "$CID" checkout shape-2
+if [ -f thing/part.txt ] && [ -f crate ]; then say "ok: and swapped again"
+else say "FAIL: after the checkout, thing and crate are not as shape-2 had them"; fails=$((fails+1)); fi
+# Something of the person's own where the other shape goes is theirs to
+# move: refused as a conflict, and the folder left as it was.
+echo "mine" > thing/untracked.txt
+expect_code 2 "checkout with a file of one's own in the way" "$CID" checkout shape-1
+if [ -f thing/part.txt ] && [ -f thing/untracked.txt ] && [ -f crate ]; then say "ok: the refused checkout changed nothing"
+else say "FAIL: a refused checkout changed the folder"; fails=$((fails+1)); fi
+rm thing/untracked.txt
+# A tracked file deleted by hand stays a local change through a switch
+# that does not touch it; it used to make the switch call .cid/ unreadable.
+mv shared.txt "$WORK/shared-aside.txt"
+expect_ok   "checkout with an untouched file deleted by hand" "$CID" checkout shape-1
+case "$("$CID" status 2>&1)" in
+    *"deleted   shared.txt"*) say "ok: the deletion is still a local change" ;;
+    *) say "FAIL: a hand-deleted file is not shown after the checkout"; fails=$((fails+1)) ;;
+esac
+expect_ok   "restore it"                             "$CID" restore shared.txt
+expect_ok   "back to the newest"                     "$CID" pull
+cd "$WORK/bob"
+expect_ok   "Bob pulls across the swap"              "$CID" pull
+if [ -f thing/part.txt ] && [ -f crate ]; then say "ok: Bob's folder has the new shapes"
+else say "FAIL: Bob's folder does not have shape-2's files after the pull"; fails=$((fails+1)); fi
+
+# --- a push cut short after the server recorded it ---------------------------
+# The server records a push in one transaction and the folder notes it
+# after: killed in between, the folder still called its commit unpushed,
+# push was refused as behind, pull found nothing new, and nothing got out
+# of it. The state is made here exactly (the notes of before the push put
+# back), not by a kill and its timing.
+cd "$WORK/alice"
+echo "cut short" > cut.txt
+expect_ok   "Alice commits"                      sh -c "'$CID' add cut.txt && '$CID' commit -m 'before a push cut short'"
+cp -r .cid/commits "$WORK/commits-before" && cp .cid/last-pushed "$WORK/last-pushed-before"
+expect_ok   "Alice pushes"                       "$CID" push
+cp "$WORK"/commits-before/* .cid/commits/ && cp "$WORK/last-pushed-before" .cid/last-pushed
+case "$("$CID" push 2>&1)" in
+    *"already had 1 of your commits"*) say "ok: push again finds the commit on the server, and says so" ;;
+    *) say "FAIL: push after a push cut short"; say "     got: $("$CID" push 2>&1)"; fails=$((fails+1)) ;;
+esac
+case "$("$CID" status 2>&1)" in
+    *"local commit"*) say "FAIL: the folder still calls a pushed commit unpushed"; fails=$((fails+1)) ;;
+    *) say "ok: and the folder has nothing unpushed" ;;
+esac
+# The same, with someone pushing on top before the folder is touched
+# again: the commit is in the branch's history, not at its head, and a
+# pull takes Bob's work without replaying Alice's own commit onto itself.
+echo "cut short again" > cut2.txt
+expect_ok   "Alice commits again"                sh -c "'$CID' add cut2.txt && '$CID' commit -m 'before another'"
+rm -rf "$WORK/commits-before" && cp -r .cid/commits "$WORK/commits-before" && cp .cid/last-pushed "$WORK/last-pushed-before"
+expect_ok   "Alice pushes"                       "$CID" push
+cp "$WORK"/commits-before/* .cid/commits/ && cp "$WORK/last-pushed-before" .cid/last-pushed
+cd "$WORK/bob"
+expect_ok   "Bob pulls and pushes on top"        sh -c "'$CID' pull && echo bob > on-top.txt && '$CID' add on-top.txt && '$CID' commit -m 'on top' && '$CID' push"
+cd "$WORK/alice"
+expect_ok   "Alice pulls"                        "$CID" pull
+if [ -f on-top.txt ] && ! "$CID" status 2>&1 | grep -q "local commit"; then say "ok: Alice has Bob's file and nothing unpushed"
+else say "FAIL: after the pull, Alice's folder: $("$CID" status 2>&1 | tr '\n' ' ')"; fails=$((fails+1)); fi
+if [ "$("$CID" log 2>&1 | grep -c 'before another')" = 1 ]; then say "ok: her commit is in the history once"
+else say "FAIL: 'before another' is in the log $("$CID" log 2>&1 | grep -c 'before another') times"; fails=$((fails+1)); fi
 
 # --- --json: machine output that parses, errors with their exit code ---------
 cd "$WORK/bob"

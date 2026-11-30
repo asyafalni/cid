@@ -433,7 +433,14 @@ pub const Remote = struct {
     };
 
     pub fn tagWith(self: *const Remote, arena: std.mem.Allocator, name: []const u8, trained_on: []const Source, notes: ?[]const u8) Error!Tagged {
-        const body = try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(.{ .name = name, .trained_on = trained_on, .notes = notes }, .{})});
+        return self.tagOn(arena, "main", name, trained_on, notes);
+    }
+
+    /// The same, of a branch's head: `cid tag` releases the branch the
+    /// folder is on, as git tags the commit one is at. (It named none, so
+    /// a release made on a branch was silently one of main's head.)
+    pub fn tagOn(self: *const Remote, arena: std.mem.Allocator, branch: []const u8, name: []const u8, trained_on: []const Source, notes: ?[]const u8) Error!Tagged {
+        const body = try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(.{ .name = name, .branch = branch, .trained_on = trained_on, .notes = notes }, .{})});
         const res = try self.send(arena, "POST", try self.target(arena, "tag", .{}), body);
         if (res.status == .unprocessable_entity) {
             const Refusal = struct { @"error": []const u8, next: []const u8 = "", said: bool = false };
@@ -481,7 +488,9 @@ pub const Remote = struct {
         return .{ .refused = .{ .what = r.@"error", .next = r.next } };
     }
 
-    pub const Release = struct { name: []const u8, commit: []const u8, manifest_hash: []const u8 };
+    /// `branch` is the branch the release's commit was made on ("main"
+    /// when a server from before branches were named says nothing).
+    pub const Release = struct { name: []const u8, commit: []const u8, manifest_hash: []const u8, branch: []const u8 = "main" };
 
     pub fn releases(self: *const Remote, arena: std.mem.Allocator) Error![]const Release {
         const res = try self.send(arena, "GET", try self.target(arena, "releases", .{}), "");

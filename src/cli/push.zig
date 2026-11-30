@@ -28,7 +28,10 @@ pub fn run(ctx: *const common.Context) common.ExitCode {
         else => return common.fail(ctx, .integrity, ".cid/ state is unreadable ({t}). Run 'cid status' for details.", .{err}),
     };
 
-    if (common.emitJson(ctx, .{ .pushed_commits = outcome.pushed_commits, .uploaded_files = outcome.uploaded_files, .address = ws.config.address })) return .ok;
+    if (common.emitJson(ctx, .{ .pushed_commits = outcome.pushed_commits, .uploaded_files = outcome.uploaded_files, .already_on_server = outcome.settled, .address = ws.config.address })) return .ok;
+    if (outcome.settled > 0) {
+        ctx.out.print("The server already had {d} of your commits: an earlier push was cut short after it was recorded. Nothing is sent twice.\n", .{outcome.settled}) catch return .network;
+    }
     if (outcome.pushed_commits == 0) {
         ctx.out.writeAll("Everything up to date.\n") catch return .network;
     } else {

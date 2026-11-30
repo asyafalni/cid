@@ -24,7 +24,7 @@ pub fn run(ctx: *const common.Context, args: []const [:0]const u8) common.ExitCo
 
     const outcome = sync.pull(ctx.arena, ctx.io, &ws, cache_dir, remote) catch |err| switch (err) {
         error.StagedChanges => return common.fail(ctx, .conflict, "you have staged changes. Commit them ('cid commit -m \"...\"') or unstage ('cid restore --staged'), then run 'cid pull' again.", .{}),
-        error.LocalChangesInTheWay => return common.fail(ctx, .conflict, "local edits would be overwritten. Commit them ('cid commit -a -m \"...\"') or move them aside, then run 'cid pull' again.", .{}),
+        error.LocalChangesInTheWay => return common.fail(ctx, .conflict, "local edits would be overwritten, or a file of your own sits where this version puts something else. Commit them ('cid commit -a -m \"...\"') or move them aside, then run 'cid pull' again.", .{}),
         error.EmptyDataset => return common.fail(ctx, .usage, "the server has nothing for this dataset yet. Run 'cid push' first.", .{}),
         error.AccessDenied => return common.denied(ctx, "cid pull"),
         error.ServerUnreachable => return common.fail(ctx, .network, "cannot reach the server. Check CID_SERVER, then run 'cid pull' again.", .{}),
