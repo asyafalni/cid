@@ -18,7 +18,10 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          # cpu: the oldest processor the binary is for, never the build
+          # ReleaseSafe: an out-of-bounds or an overflow stops cid with its
+      # cause named, never silently corrupts (decided 2026-11-30: 7-15%
+      # more CPU in cid's own code; DuckDB and Postgres unchanged).
+      # cpu: the oldest processor the binary is for, never the build
           # machine's own. v0.1.0 was built for the runner's AMD Zen 4 and
           # died on an Intel laptop at its first clone (SIGILL).
           # x86_64_v2: any x86-64 of the last fifteen years (SSE4.2);
@@ -59,7 +62,7 @@ jobs:
           pnpm --dir web build
       - name: cid, at the tag's version
         shell: bash
-        run: zig build -Doptimize=ReleaseFast -Dcpu=${{ matrix.cpu }} -Dversion="${GITHUB_REF_NAME#v}" --prefix "$RUNNER_TEMP/cid"
+        run: zig build -Doptimize=ReleaseSafe -Dcpu=${{ matrix.cpu }} -Dversion="${GITHUB_REF_NAME#v}" --prefix "$RUNNER_TEMP/cid"
       # The binary on the oldest processor it is for, emulated: an
       # instruction that processor lacks stops the release here, before
       # anything is published.

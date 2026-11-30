@@ -9,6 +9,9 @@ const nilo = @import("nilo_http");
 
 // Nilo's two lines of root wiring (its listen() checks they are here).
 pub const std_options = nilo.std_options;
+// A panic names the request that was in flight (nilo's ADR 007): the
+// process still stops, but its log says which endpoint stopped it.
+pub const panic = nilo.panic;
 pub const std_options_debug_io = nilo.debug_io;
 
 pub fn main(init: std.process.Init) u8 {

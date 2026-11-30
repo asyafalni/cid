@@ -22,6 +22,21 @@ item 11's run on the office staging server), on the annotation platform (the Val
 format, its embedder, an item's source) or on a parked decision (U10; a file found by
 its path across datasets, U17's last part, parked 2026-11-28).
 
+- **Order set by the owner 2026-11-30: stable and fast first, the lowest-hanging
+  fruit first; the staging trial (item 11) last.** In this order:
+  1. ~~What ships is checked~~ (done 2026-11-30): releases and the server image are
+     built ReleaseSafe, so an out-of-bounds read or an overflow stops cid with its
+     cause named instead of corrupting memory, and a server's crash names the
+     request it was handling (`nilo.panic`). The cost, measured: hashing 7-15%
+     slower (0.71-0.85 s a gigabyte against 0.67), a listing's server CPU 14%
+     more; DuckDB and Postgres, where browse and compare spend their time, are
+     not affected.
+  2. The scripted sessions CI does not run (`tests/usability.sh`), run again.
+  3. Load: many clones, pulls, pushes and dashboard pages at once against one
+     server; no error, no crash, memory flat.
+  4. The 1M-item benchmark again, in the build that ships, against its numbers
+     of 2026-11-24 and 25.
+  5. Item 11, the staging trial, last.
 - **The first release, v0.1.0, tagged 2026-11-30.**
   `CHANGELOG.md` says what v0.1.0 holds, the security fix of 2026-11-27 among it.
   A scan of the whole history before the repo goes public found no secret: no

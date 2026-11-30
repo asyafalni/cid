@@ -793,7 +793,8 @@ docker-compose.test.yml      timescaledb + seaweedfs, pinned versions
 
 ```bash
 zig build                          # debug; links DuckDB (beside the binary)
-zig build -Doptimize=ReleaseFast   # release
+zig build -Doptimize=ReleaseSafe   # release: what ships (bounds and overflow checked;
+                                   # a bug stops with its request named, never corrupts)
 zig build test                     # unit tests, no services
 docker compose -f docker-compose.test.yml up -d
 zig build integration              # needs the services
@@ -823,7 +824,7 @@ pnpm --dir web dev                 # dashboard dev server, proxies /v0 to cid se
 pnpm --dir web build               # builds web/dist, embedded by `zig build`
 pnpm --dir web test:e2e            # Playwright, against zig-out/bin/cid
 
-tests/bench/browse_1m.sh           # 1M items: release, browse, compare (ReleaseFast)
+tests/bench/browse_1m.sh           # 1M items: release, browse, compare (ReleaseSafe, as shipped)
 tests/bench/ingest_10m.sh          # 10M revisions through the platform's path
 tests/bench/listing_1k.sh          # 1,000 datasets in a database of its own: the listing timed
 tests/bench/import_rehearsal.sh    # a DVC import rehearsed at SIZE_MB: DVC in MinIO, cid on an

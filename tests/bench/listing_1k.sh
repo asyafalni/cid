@@ -11,7 +11,7 @@
 # measured at their caps.
 #
 # Needs: docker compose -f docker-compose.test.yml up -d --wait, a
-# ReleaseFast `zig build`, ffmpeg. From the repository root:
+# ReleaseSafe `zig build`, ffmpeg. From the repository root:
 #   sh tests/bench/listing_1k.sh            # seed if needed, then measure
 #   KEEP=1 sh tests/bench/listing_1k.sh     # leave the server up on PORT
 #   RESEED=1 sh tests/bench/listing_1k.sh   # drop cid_bench and seed it again

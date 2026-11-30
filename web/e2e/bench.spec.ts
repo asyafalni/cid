@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 // The dashboard's budgets in a real browser, at 1M items
 // (docs/dashboard.md, performance and quality budgets). Opt-in: it needs
 // the dataset tests/bench/browse_1m.sh seeds, so the everyday suite skips
-// it. Run against a ReleaseFast build, as a deployment would be:
+// it. Run against a ReleaseSafe build, as a deployment would be:
 //   CID_BIN=<release build>/bin/cid BENCH_DATASET=bench/datasets/items-1000000 \
 //     pnpm --dir web exec playwright test bench
 const dataset = process.env.BENCH_DATASET;

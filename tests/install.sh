@@ -5,7 +5,7 @@
 # finding its DuckDB library; installing again must upgrade in place; an
 # archive that does not match its checksum must install nothing.
 #
-#   zig build -Doptimize=ReleaseFast --prefix out && sh tests/install.sh out
+#   zig build -Doptimize=ReleaseSafe --prefix out && sh tests/install.sh out
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

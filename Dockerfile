@@ -41,7 +41,7 @@ COPY --from=web /src/web/dist web/dist
 # image built on one server runs on another (the NAS's, a cloud's). x86-64
 # v2 is any x86-64 of the last fifteen years; arm64, any.
 RUN cpu=baseline; [ "$(uname -m)" = x86_64 ] && cpu=x86_64_v2; \
-    zig build -Doptimize=ReleaseFast -Dcpu=$cpu --prefix /opt/cid
+    zig build -Doptimize=ReleaseSafe -Dcpu=$cpu --prefix /opt/cid
 
 # 3. What runs: the binary and its library, and the programs it calls.
 FROM debian:bookworm-slim
