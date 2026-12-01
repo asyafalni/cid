@@ -25,6 +25,7 @@
 //! `Link: <…>; rel="next"`.
 
 const std = @import("std");
+const card_mod = @import("../core/card.zig");
 const api = @import("api.zig");
 const browse = @import("browse/browse.zig");
 const versions = @import("../core/version.zig");
@@ -487,6 +488,11 @@ fn tree(
         try annotatedEntries(arena, deps, scope, s.ds, s.v.commit, prefix, recursive, &entries);
         if (std.mem.eql(u8, prefix, annotations_dir ++ "/")) return jsonAnswer(arena, entries.items, &.{});
     }
+    // A file dataset's or a model's card, as README.md, at the top.
+    if (!isAnnotated(s.ds) and cursor == null and prefix.len == 0) {
+        if (try cardReadme(arena, deps, scope, s.ds, s.v.commit)) |text|
+            try entries.append(arena, fileEntry("README.md", text.len, try arena.dupe(u8, &content_hash.hex(text))));
+    }
     var db = try api.duckFor(arena, deps, index.dir);
     defer db.close();
     if (recursive) {
@@ -565,6 +571,12 @@ fn pathsInfo(arena: std.mem.Allocator, deps: *api.Deps, scope: anytype, given: a
                 continue;
             }
         }
+        if (!isAnnotated(s.ds) and std.mem.eql(u8, p, "README.md")) {
+            if (try cardReadme(arena, deps, scope, s.ds, s.v.commit)) |text| {
+                try entries.append(arena, fileEntry(p, text.len, try arena.dupe(u8, &content_hash.hex(text))));
+                continue;
+            }
+        }
         switch (try api.browseQuery(deps, browse.pathInfo, .{ arena, &db, index.files, p })) {
             .file => |f| try entries.append(arena, fileEntry(p, f.size, f.hash)),
             .folder => try entries.append(arena, folderEntry(p)),
@@ -604,22 +616,18 @@ fn resolveFile(arena: std.mem.Allocator, deps: *api.Deps, scope: anytype, given:
             return redirect(arena, deps, scope, b.key, b.hash, b.size, s.sha);
         }
     }
-    const where = versions.at(deps.db, scope, s.ds.id, s.v.commit) catch return error.Db;
-    const Row = struct {
-        pub const nilo_table = .projection;
-        op: []const u8,
-        hash: []const u8,
-        size: i64,
-        purged: bool,
-    };
-    const row = deps.db.rawOne(Row, scope, "SELECT r.op, encode(r.item_hash, 'hex') AS hash, coalesce(i.size_bytes, 0) AS size, " ++
-        "EXISTS (SELECT 1 FROM purged_items p WHERE p.item_hash = r.item_hash) AS purged " ++
-        "FROM item_revisions r LEFT JOIN items i ON i.item_hash = r.item_hash " ++
-        "WHERE r.dataset_id = $1::uuid AND r.path = $2 " ++
-        "AND ((r.branch = 'main' AND r.rev_id <= $5::uuid) OR (r.branch = $3 AND r.rev_id <= $4::uuid)) " ++
-        "ORDER BY r.rev_id DESC LIMIT 1", .{ s.ds.id, file, where.branch, where.cutoff, where.main_cutoff }) catch return error.Db;
-    const found = row orelse return entryNotFound(arena, s.ds.name, file, s.sha);
-    if (std.mem.eql(u8, found.op, "delete")) return entryNotFound(arena, s.ds.name, file, s.sha);
+    if (std.mem.eql(u8, file, "README.md")) {
+        if (try cardReadme(arena, deps, scope, s.ds, s.v.commit)) |text| return .{
+            .status = .ok,
+            .body = text,
+            .content_type = "text/markdown; charset=utf-8",
+            .headers = try arena.dupe(Header, &.{
+                .{ .name = "X-Repo-Commit", .value = s.sha },
+                .{ .name = "ETag", .value = try std.fmt.allocPrint(arena, "\"{s}\"", .{&content_hash.hex(text)}) },
+            }),
+        };
+    }
+    const found = (try fileAt(deps, scope, s.ds, s.v.commit, file)) orelse return entryNotFound(arena, s.ds.name, file, s.sha);
     if (found.purged)
         return fail(arena, .not_found, "EntryNotFound", try std.fmt.allocPrint(arena, "{s} at this version holds '{s}', but its bytes were purged by an administrator", .{ s.ds.name, file }), "Leave the file out, or use another release; the dataset's owners know why it was removed.", s.sha);
 
@@ -629,6 +637,90 @@ fn resolveFile(arena: std.mem.Allocator, deps: *api.Deps, scope: anytype, given:
         try api.logActivity(arena, deps, scope, s.ds, try api.actorOf(arena, deps, s.caller), "download", null, .{ .items = 1 });
     const key = api.itemKey(arena, found.hash) catch return error.OutOfMemory;
     return redirect(arena, deps, scope, key, found.hash, @intCast(found.size), s.sha);
+}
+
+/// A path's file at a version: its hash and size, or null when the version
+/// has none there.
+const AtVersion = struct {
+    pub const nilo_table = .projection;
+    op: []const u8,
+    hash: []const u8,
+    size: i64,
+    purged: bool,
+};
+
+fn fileAt(deps: *api.Deps, scope: anytype, ds: api.Dataset, commit: []const u8, path: []const u8) api.HandleError!?AtVersion {
+    const where = versions.at(deps.db, scope, ds.id, commit) catch return error.Db;
+    const row = deps.db.rawOne(AtVersion, scope, "SELECT r.op, encode(r.item_hash, 'hex') AS hash, coalesce(i.size_bytes, 0) AS size, " ++
+        "EXISTS (SELECT 1 FROM purged_items p WHERE p.item_hash = r.item_hash) AS purged " ++
+        "FROM item_revisions r LEFT JOIN items i ON i.item_hash = r.item_hash " ++
+        "WHERE r.dataset_id = $1::uuid AND r.path = $2 " ++
+        "AND ((r.branch = 'main' AND r.rev_id <= $5::uuid) OR (r.branch = $3 AND r.rev_id <= $4::uuid)) " ++
+        "ORDER BY r.rev_id DESC LIMIT 1", .{ ds.id, path, where.branch, where.cutoff, where.main_cutoff }) catch return error.Db;
+    const found = row orelse return null;
+    if (std.mem.eql(u8, found.op, "delete")) return null;
+    return found;
+}
+
+/// A file dataset's or a model's README for Hugging Face clients, which
+/// read a repository's card from README.md: the version's CARD.md (cid's
+/// card, docs/data-model.md), under the front matter the Hub reads
+/// (`license`, `task_categories`). Null when the version has a README.md
+/// of its own (that one is served, as it is), has no CARD.md, or is a
+/// restricted dataset's (its card's words, as the listing withholds them).
+fn cardReadme(arena: std.mem.Allocator, deps: *api.Deps, scope: anytype, ds: api.Dataset, commit: []const u8) api.HandleError!?[]const u8 {
+    if (isAnnotated(ds) or ds.restricted) return null;
+    if ((try fileAt(deps, scope, ds, commit, "README.md")) != null) return null;
+    const card_file = (try fileAt(deps, scope, ds, commit, card_mod.path)) orelse return null;
+    if (card_file.purged) return null;
+    const key = api.itemKey(arena, card_file.hash) catch return error.OutOfMemory;
+    const text = deps.s3.getHead(scope, key, card_mod.max_bytes + 1) catch return null;
+    const fields = card_mod.parse(arena, text) catch return null;
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(arena, "---\n");
+    for (fields) |f| {
+        if (std.mem.eql(u8, f.name, "license")) {
+            const names = try card_mod.licenses(arena, f.text);
+            if (names.len > 0) {
+                try out.appendSlice(arena, "license:\n");
+                for (names) |n| try out.print(arena, "- {s}\n", .{try hubLicense(arena, n)});
+            }
+        } else if (std.mem.eql(u8, f.name, "task")) {
+            const names = try card_mod.tasks(arena, f.text);
+            if (names.len > 0) {
+                try out.appendSlice(arena, "task_categories:\n");
+                for (names) |n| try out.print(arena, "- {s}\n", .{try hubId(arena, n)});
+            }
+        }
+    }
+    try out.print(arena, "pretty_name: {s}\n---\n\n", .{std.fs.path.basename(ds.name)});
+    try out.appendSlice(arena, text);
+    return out.items;
+}
+
+/// A licence label as the Hub names it: "CC BY 4.0" is `cc-by-4.0`, "CC0"
+/// `cc0-1.0`; one the Hub does not know is `other`.
+fn hubLicense(arena: std.mem.Allocator, label: []const u8) error{OutOfMemory}![]const u8 {
+    if (std.mem.eql(u8, label, "CC0")) return "cc0-1.0";
+    if (std.mem.eql(u8, label, "public domain")) return "other";
+    const id = try hubId(arena, label);
+    const known = [_][]const u8{ "cc-by", "mit", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "gpl", "lgpl", "agpl", "odbl" };
+    for (known) |k| if (std.mem.startsWith(u8, id, k)) return id;
+    return "other";
+}
+
+/// Words as a Hub id: lower case, every run of other characters one `-`.
+fn hubId(arena: std.mem.Allocator, words: []const u8) error{OutOfMemory}![]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    var gap = false;
+    for (words) |c| {
+        if (std.ascii.isAlphanumeric(c) or c == '.') {
+            if (gap and out.items.len > 0) try out.append(arena, '-');
+            try out.append(arena, std.ascii.toLower(c));
+            gap = false;
+        } else gap = true;
+    }
+    return out.items;
 }
 
 /// The answer for a file in storage: a redirect to a presigned URL, with

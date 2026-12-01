@@ -5647,6 +5647,86 @@ fn hfHeader(answer: cid.hf.Answer, name: []const u8) ?[]const u8 {
     return null;
 }
 
+test "the Hugging Face door gives a file dataset's CARD.md as its README, with the Hub's front matter" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+
+    var fixture: cid.db.Standalone = undefined;
+    try openFixture(&fixture);
+    defer fixture.close();
+    var fscope = cid.db.Run.init(std.testing.allocator);
+    defer fscope.deinit();
+    const db = &fixture.db;
+    _ = try runMigrations();
+    var s3c: cid.blob.Client = undefined;
+    try openBlobs(&s3c, io);
+    defer s3c.deinit();
+    var standalone: cid.db.Standalone = undefined;
+    try standalone.open(std.testing.allocator, conninfo);
+    defer standalone.close();
+    var scope = cid.db.Run.init(std.testing.allocator);
+    defer scope.deinit();
+    var browse_tmp = std.testing.tmpDir(.{});
+    defer browse_tmp.cleanup();
+    const browse_dir = try browse_tmp.dir.realPathFileAlloc(io, ".", arena);
+    var deps: cid.api.Deps = .{ .db = &standalone.db, .s3 = &s3c, .io = io, .gpa = std.testing.allocator, .token = "test-token", .browse_dir = browse_dir, .work_dir = browse_dir };
+    var direct: DirectTransport = .{ .deps = &deps, .scope = &scope, .auth = "Bearer test-token" };
+    const n = std.Io.Timestamp.now(io, .real).nanoseconds;
+    const name = try std.fmt.allocPrint(arena, "test/datasets/hfcard-{d}", .{n});
+    const repo = try std.fmt.allocPrint(arena, "test/datasets__hfcard-{d}", .{n});
+    const remote: cid.client.remote.Remote = .{ .t = direct.transport(), .name = name, .gpa = std.testing.allocator };
+    const bearer = "Bearer test-token";
+
+    var producer = std.testing.tmpDir(.{ .iterate = true });
+    defer producer.cleanup();
+    var cache = std.testing.tmpDir(.{});
+    defer cache.cleanup();
+    const card =
+        \\# street-scenes
+        \\
+        \\## Purpose
+        \\Street photos, boxed.
+        \\
+        \\## License
+        \\Photos CC BY 4.0
+        \\
+        \\## Task
+        \\object detection
+        \\
+    ;
+    try producer.dir.writeFile(io, .{ .sub_path = "CARD.md", .data = card });
+    try producer.dir.writeFile(io, .{ .sub_path = "train.csv", .data = "id,text\n1,hello\n" });
+    try cid.client.workspace.init(arena, io, producer.dir, try std.fmt.allocPrint(arena, "cid@test:{s}", .{name}), "g@h:hfcard.git");
+    var ws = try cid.client.workspace.open(arena, io, producer.dir);
+    _ = try cid.client.workspace.add(arena, io, &ws, cache.dir, &.{"."});
+    _ = try cid.client.workspace.commit(arena, io, &ws, "a card", "user:test");
+    try remote.createDataset(arena, "g@h:hfcard.git");
+    _ = try cid.client.sync.push(arena, io, &ws, cache.dir, &remote);
+    _ = try remote.tag(arena, "v1.0.0");
+
+    // No README.md of its own: the card is the README, front matter first.
+    const readme = hfCall(arena, &deps, &scope, "GET", try std.fmt.allocPrint(arena, "/datasets/{s}/resolve/v1.0.0/README.md", .{repo}), bearer, "");
+    try std.testing.expectEqual(std.http.Status.ok, readme.status);
+    try std.testing.expect(std.mem.startsWith(u8, readme.body, "---\nlicense:\n- cc-by-4.0\ntask_categories:\n- object-detection\n"));
+    try std.testing.expect(std.mem.indexOf(u8, readme.body, card) != null);
+    const tree = hfCall(arena, &deps, &scope, "GET", try std.fmt.allocPrint(arena, "/api/datasets/{s}/tree/v1.0.0", .{repo}), bearer, "");
+    try std.testing.expect(std.mem.indexOf(u8, tree.body, "\"README.md\"") != null);
+
+    // A README.md of its own is served as it is.
+    try producer.dir.writeFile(io, .{ .sub_path = "README.md", .data = "# my own\n" });
+    ws = try cid.client.workspace.open(arena, io, producer.dir);
+    _ = try cid.client.workspace.add(arena, io, &ws, cache.dir, &.{"."});
+    _ = try cid.client.workspace.commit(arena, io, &ws, "a readme", "user:test");
+    _ = try cid.client.sync.push(arena, io, &ws, cache.dir, &remote);
+    const own = hfCall(arena, &deps, &scope, "GET", try std.fmt.allocPrint(arena, "/datasets/{s}/resolve/main/README.md", .{repo}), bearer, "");
+    try std.testing.expectEqual(std.http.Status.found, own.status);
+
+    const ds_id = (try db.rawOne([]const u8, &fscope, "SELECT dataset_id::text FROM datasets WHERE name = $1", .{name})).?;
+    try forgetDataset(arena, db, &fscope, ds_id);
+}
+
 test "the Hugging Face door: a file dataset's releases, files and trees, as huggingface_hub reads them" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
