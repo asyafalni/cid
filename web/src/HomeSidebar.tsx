@@ -19,6 +19,8 @@ const facetIcon: Record<FacetKey, IconName> = {
   released: 'releases',
   restricted: 'restricted',
   health: 'health',
+  license: 'document',
+  task: 'overview',
 };
 
 /** A value's own drawing, beside its word on its chip (never alone). */

@@ -650,6 +650,8 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         head: ?[]const u8,
         stats: ?[]const u8,
         health: ?[]const u8,
+        license: ?[]const u8,
+        task: ?[]const u8,
     };
     const rows = deps.db.raw(Row, scope, "SELECT d.dataset_id::text AS dataset_id, d.name, d.kind, d.restricted, d.default_format, " ++
         "  EXISTS (SELECT 1 FROM stars s WHERE s.dataset_id = d.dataset_id AND s.account_id = $1) AS starred, " ++
@@ -680,7 +682,11 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         // Clones, pulls and checkouts over the last 30 days (dataset_reads).
         "  (SELECT coalesce(sum(x.reads), 0)::bigint FROM dataset_reads x WHERE x.dataset_id = d.dataset_id " ++
         "   AND x.day > (now() AT TIME ZONE 'UTC')::date - 30) AS reads_30d, " ++
-        "  h.commit_id::text AS head, c.stats::text AS stats, c.health::text AS health " ++
+        "  h.commit_id::text AS head, c.stats::text AS stats, c.health::text AS health, " ++
+        // The card's licence and task, for the home's filters: its owners'
+        // words, so never a restricted dataset's (as `about`).
+        "  CASE WHEN d.restricted THEN NULL ELSE (SELECT k.body->>'license' FROM dataset_cards k WHERE k.dataset_id = d.dataset_id) END AS license, " ++
+        "  CASE WHEN d.restricted THEN NULL ELSE (SELECT k.body->>'task' FROM dataset_cards k WHERE k.dataset_id = d.dataset_id) END AS task " ++
         "FROM datasets d " ++
         "LEFT JOIN refs h ON h.dataset_id = d.dataset_id AND h.name = 'main' AND h.kind = 'branch' " ++
         "LEFT JOIN commits c ON c.commit_id = h.commit_id " ++
@@ -730,6 +736,9 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
         /// The head's checks, only when already kept (prepared in the
         /// background); never computed for a listing.
         health: ?Marks,
+        /// The licences and tasks its card names (card.licenses, card.tasks).
+        licenses: []const []const u8,
+        tasks: []const []const u8,
     };
     // Every dataset's statistics first (kept on its head commit; aggregated
     // only the first time anyone asks), so the previews of all their
@@ -806,6 +815,8 @@ fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: 
             .pictures = pictures,
             .starred = row.starred,
             .owners = try splitLines(arena, row.owners orelse ""),
+            .licenses = try card_mod.licenses(arena, row.license orelse ""),
+            .tasks = try card_mod.tasks(arena, row.task orelse ""),
             .health = health: {
                 const text = row.health orelse break :health null;
                 const raw = std.json.parseFromSliceLeaky(health_mod.Raw, arena, text, .{ .ignore_unknown_fields = true }) catch break :health null;

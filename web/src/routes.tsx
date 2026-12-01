@@ -53,6 +53,8 @@ const homeRoute = createRoute({
     released: search.released === 'yes' || search.released === 'no' ? search.released : undefined,
     restricted: search.restricted === 'yes' || search.restricted === 'no' ? search.restricted : undefined,
     health: search.health === 'fail' || search.health === 'warn' || search.health === 'pass' ? search.health : undefined,
+    license: typeof search.license === 'string' && search.license !== '' ? search.license : undefined,
+    task: typeof search.task === 'string' && search.task !== '' ? search.task : undefined,
     // Newest push first is the default, so only the others are spelled.
     sort: search.sort === 'name' || search.sort === 'size' || search.sort === 'items' || search.sort === 'reads' ? search.sort : undefined,
   }),

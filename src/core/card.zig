@@ -158,3 +158,118 @@ test "a card file with no headings is a description; a field named twice keeps i
     @memset(big, 'a');
     try std.testing.expectError(error.TooLarge, parse(arena, big));
 }
+
+/// The licences a card's `license` text names, as short labels a filter
+/// can offer ("CC BY 4.0", "MIT"): the common ones recognised wherever
+/// they stand ("Photos CC BY 2.0; boxes CC BY 4.0" names two). A short
+/// text naming none is its own label; a long one is "other".
+pub fn licenses(arena: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const []const u8 {
+    // Lower case, and - _ / as spaces, so "CC-BY-SA-4.0" reads as "cc by sa 4.0".
+    const flat = try arena.alloc(u8, text.len);
+    for (flat, text) |*o, c| o.* = switch (c) {
+        '-', '_', '/', ',', ';', '(', ')' => ' ',
+        else => std.ascii.toLower(c),
+    };
+    const Known = struct { words: []const u8, label: []const u8, versioned: bool };
+    const known_licenses = [_]Known{
+        .{ .words = "cc by nc sa", .label = "CC BY-NC-SA", .versioned = true },
+        .{ .words = "cc by nc nd", .label = "CC BY-NC-ND", .versioned = true },
+        .{ .words = "cc by nc", .label = "CC BY-NC", .versioned = true },
+        .{ .words = "cc by sa", .label = "CC BY-SA", .versioned = true },
+        .{ .words = "cc by nd", .label = "CC BY-ND", .versioned = true },
+        .{ .words = "cc by", .label = "CC BY", .versioned = true },
+        .{ .words = "cc0", .label = "CC0", .versioned = false },
+        .{ .words = "cc 0", .label = "CC0", .versioned = false },
+        .{ .words = "public domain", .label = "public domain", .versioned = false },
+        .{ .words = "apache", .label = "Apache-2.0", .versioned = false },
+        .{ .words = "mit", .label = "MIT", .versioned = false },
+        .{ .words = "bsd 3", .label = "BSD-3-Clause", .versioned = false },
+        .{ .words = "bsd 2", .label = "BSD-2-Clause", .versioned = false },
+        .{ .words = "lgpl", .label = "LGPL", .versioned = false },
+        .{ .words = "agpl", .label = "AGPL", .versioned = false },
+        .{ .words = "gpl", .label = "GPL", .versioned = true },
+        .{ .words = "odbl", .label = "ODbL", .versioned = false },
+        .{ .words = "proprietary", .label = "proprietary", .versioned = false },
+    };
+    var found: std.ArrayList([]const u8) = .empty;
+    var i: usize = 0;
+    scan: while (i < flat.len) {
+        // Only where a word starts: "submit" holds no MIT.
+        if (i > 0 and std.ascii.isAlphanumeric(flat[i - 1])) {
+            i += 1;
+            continue;
+        }
+        for (known_licenses) |k| {
+            if (!std.mem.startsWith(u8, flat[i..], k.words)) continue;
+            var end = i + k.words.len;
+            if (end < flat.len and std.ascii.isAlphabetic(flat[end])) continue; // "mitre" is no MIT
+            var label: []const u8 = k.label;
+            if (k.versioned) {
+                var v = end;
+                while (v < flat.len and flat[v] == ' ') v += 1;
+                var w = v;
+                while (w < flat.len and (std.ascii.isDigit(flat[w]) or flat[w] == '.')) w += 1;
+                const version = std.mem.trimEnd(u8, flat[v..w], ".");
+                if (version.len > 0) {
+                    label = try std.fmt.allocPrint(arena, "{s} {s}", .{ k.label, version });
+                    end = w;
+                }
+            }
+            var seen = false;
+            for (found.items) |f| seen = seen or std.mem.eql(u8, f, label);
+            if (!seen) try found.append(arena, label);
+            i = end;
+            continue :scan;
+        }
+        i += 1;
+    }
+    if (found.items.len > 0) return found.items;
+    const plain = std.mem.trim(u8, text, " \t\r\n");
+    if (plain.len == 0) return &.{};
+    if (plain.len <= 40 and std.mem.indexOfScalar(u8, plain, '\n') == null) {
+        const one = try arena.alloc([]const u8, 1);
+        one[0] = plain;
+        return one;
+    }
+    return &.{"other"};
+}
+
+/// The tasks a card's `task` text names: comma or line separated, each
+/// as written, at most five of up to 40 bytes.
+pub fn tasks(arena: std.mem.Allocator, text: []const u8) error{OutOfMemory}![]const []const u8 {
+    var out: std.ArrayList([]const u8) = .empty;
+    var parts = std.mem.tokenizeAny(u8, text, ",\n");
+    while (parts.next()) |p| {
+        const t = std.mem.trim(u8, p, " \t\r-*");
+        if (t.len == 0 or t.len > 40) continue;
+        try out.append(arena, t);
+        if (out.items.len == 5) break;
+    }
+    return out.items;
+}
+
+test "licences named in a card's text, as labels a filter offers" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const Case = struct { text: []const u8, want: []const []const u8 };
+    const cases = [_]Case{
+        .{ .text = "Photos CC BY 2.0, each author named in CREDITS.md; boxes CC BY 4.0, Google LLC", .want = &.{ "CC BY 2.0", "CC BY 4.0" } },
+        .{ .text = "cc-by-sa-4.0", .want = &.{"CC BY-SA 4.0"} },
+        .{ .text = "CC0", .want = &.{"CC0"} },
+        .{ .text = "MIT", .want = &.{"MIT"} },
+        .{ .text = "Apache License 2.0", .want = &.{"Apache-2.0"} },
+        .{ .text = "Submitted by the team", .want = &.{"Submitted by the team"} },
+        .{ .text = "Internal use only", .want = &.{"Internal use only"} },
+        .{ .text = "Use it for research, but ask the owners first before anything you publish from it, please.", .want = &.{"other"} },
+        .{ .text = "", .want = &.{} },
+    };
+    for (cases) |c| {
+        const got = try licenses(arena, c.text);
+        try std.testing.expectEqual(c.want.len, got.len);
+        for (c.want, got) |w, g| try std.testing.expectEqualStrings(w, g);
+    }
+    const t = try tasks(arena, "object detection, image classification\n- tracking\n");
+    try std.testing.expectEqual(@as(usize, 3), t.len);
+    try std.testing.expectEqualStrings("tracking", t[2]);
+}

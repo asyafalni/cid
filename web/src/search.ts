@@ -44,6 +44,8 @@ export type Asked = {
   health?: 'fail' | 'warn' | 'pass';
   restricted?: boolean;
   released?: boolean;
+  license?: string;
+  task?: string;
   classes: string[];
   owners: string[];
 };
@@ -57,6 +59,8 @@ export const filterWords = {
   owner: 'an owner, by name',
   group: 'a folder of the dataset paths',
   health: 'fail, warn or pass',
+  license: 'a licence the card names, as cc-by',
+  task: 'a task the card names',
   is: 'restricted or open',
   has: 'release',
   no: 'release',
@@ -87,6 +91,10 @@ export function parse(q: string | undefined): Parsed {
       asked.classes.push(value);
     } else if (key === 'owner') {
       asked.owners.push(value);
+    } else if (key === 'license') {
+      asked.license = flat(value);
+    } else if (key === 'task') {
+      asked.task = flat(value);
     } else if (key === 'group') {
       asked.group = value.replace(/\/+$/, '');
     } else if (key === 'health' && (value === 'fail' || value === 'warn' || value === 'pass')) {
@@ -124,7 +132,18 @@ export function allows(d: DatasetSummary, a: Asked): boolean {
   if (a.released !== undefined && Boolean(d.latest_release) !== a.released) return false;
   for (const c of a.classes) if (!d.classes.some((x) => x.toLowerCase().includes(c))) return false;
   for (const o of a.owners) if (!d.owners.some((x) => x.toLowerCase().includes(o))) return false;
+  if (a.license && !(d.licenses ?? []).some((l) => flat(l).includes(a.license!))) return false;
+  if (a.task && !(d.tasks ?? []).some((t) => flat(t).includes(a.task!))) return false;
   return true;
+}
+
+/** A licence or task as one word a filter can carry: "CC BY 4.0" is
+ * `cc-by-4.0`, "object detection" `object-detection`. */
+export function flat(v: string): string {
+  return v
+    .toLowerCase()
+    .replace(/[^a-z0-9.]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 /** A whole search, filter words and all, made ready to ask of each
@@ -362,6 +381,8 @@ export function offers(datasets: DatasetSummary[], q: string): Offer[] {
     else if (key === 'modality') for (const m of new Set(d.types.map((t) => modalityOf(t.ext)))) add(modalityLabel[m]);
     else if (key === 'class') for (const c of d.classes) add(c.toLowerCase());
     else if (key === 'owner') for (const o of d.owners) add(o.toLowerCase().split(' ')[0]);
+    else if (key === 'license') for (const l of d.licenses ?? []) add(flat(l));
+    else if (key === 'task') for (const t of d.tasks ?? []) add(flat(t));
     else if (key === 'group') {
       const parts = d.name.toLowerCase().split('/').slice(0, -1);
       parts.forEach((_, i) => add(parts.slice(0, i + 1).join('/')));
@@ -390,7 +411,7 @@ export function lift(q: string | undefined): {
   const filters: ReturnType<typeof lift>['filters'] = {};
   for (const token of (q ?? '').split(/\s+/).filter(Boolean)) {
     const { words, asked } = parse(token);
-    if (words.length > 0 || asked.classes.length > 0 || asked.owners.length > 0) kept.push(token);
+    if (words.length > 0 || asked.classes.length > 0 || asked.owners.length > 0 || asked.license || asked.task) kept.push(token);
     else if (asked.kind) filters.kind = asked.kind;
     else if (asked.type) filters.type = asked.type;
     else if (asked.modality) filters.modality = asked.modality;

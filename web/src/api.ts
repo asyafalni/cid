@@ -31,6 +31,9 @@ export type DatasetSummary = {
   starred: boolean;
   /** Display names of the dataset's owners (Maintainers). */
   owners: string[];
+  /** The licences and tasks its card names (none for a restricted dataset). */
+  licenses: string[];
+  tasks: string[];
   /** The head's health checks that did not pass, once they are kept; null before. */
   health: { fail: number; warn: number } | null;
 };

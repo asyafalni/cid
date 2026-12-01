@@ -1326,6 +1326,31 @@ test('home: the sidebar narrows by group and by filter, each value counted again
   await expect(page.getByLabel('Search datasets')).toBeFocused();
 });
 
+test('home: the licences and tasks the cards name are filters, chips and words', async ({ page }) => {
+  await signIn(page);
+  const card = (name: string, body: Record<string, string>) =>
+    page.request.put(`/v0/datasets/${name}/-/card`, { headers: { authorization: `Bearer ${token}` }, data: { card: body } });
+  // A licence as people write it: the filter offers the licences it names.
+  expect((await card('e2e/datasets/media', { purpose: 'Sounds and clips.', license: 'Clips CC BY 4.0; sheet CC0', task: 'sound classification' })).ok()).toBe(true);
+  expect((await card('e2e/datasets/many', { purpose: 'Many rows.', license: 'MIT', task: 'object detection' })).ok()).toBe(true);
+  await page.goto('/?group=e2e');
+  const license = page.getByRole('region', { name: 'License' });
+  await expect(license.getByRole('button', { name: /^CC BY 4\.0 \d/ })).toBeVisible();
+  await expect(license.getByRole('button', { name: /^CC0 \d/ })).toBeVisible();
+  await license.getByRole('button', { name: /^MIT \d/ }).click();
+  await expect(page).toHaveURL(/license=MIT/);
+  await expect(page.getByRole('link', { name: 'e2e/datasets/many', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'e2e/datasets/media', exact: true })).toHaveCount(0);
+  // The task the same way, and both typed as words.
+  await page.goto('/?group=e2e');
+  await page.getByRole('region', { name: 'Task' }).getByRole('button', { name: /^sound classification \d/ }).click();
+  await expect(page.getByRole('link', { name: 'e2e/datasets/media', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'e2e/datasets/many', exact: true })).toHaveCount(0);
+  await page.goto('/?q=license%3Acc-by');
+  await expect(page.getByRole('link', { name: 'e2e/datasets/media', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'e2e/datasets/many', exact: true })).toHaveCount(0);
+});
+
 test('home: modality and size are chips with their drawings, and modality: is a filter word', async ({ page }) => {
   await signIn(page);
   await page.goto('/?group=e2e');

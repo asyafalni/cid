@@ -17,6 +17,8 @@ export type HomeSearch = {
   released?: 'yes' | 'no';
   restricted?: 'yes' | 'no';
   health?: 'fail' | 'warn' | 'pass';
+  license?: string;
+  task?: string;
   sort?: 'name' | 'size' | 'items' | 'reads';
   layout?: 'list';
 };
@@ -36,15 +38,17 @@ function sizeOf(items: number): SizeBucket {
 }
 
 /** The filters a facet group sets, in the order the sidebar draws them. */
-export const facetKeys = ['group', 'kind', 'modality', 'type', 'size', 'released', 'restricted', 'health'] as const;
+export const facetKeys = ['group', 'kind', 'modality', 'task', 'type', 'size', 'license', 'released', 'restricted', 'health'] as const;
 export type FacetKey = (typeof facetKeys)[number];
 
 export const facetTitle: Record<FacetKey, string> = {
   group: 'Groups',
   kind: 'Kind',
   modality: 'Modality',
+  task: 'Task',
   type: 'File type',
   size: 'Size',
+  license: 'License',
   released: 'Releases',
   restricted: 'Access',
   health: 'Health',
@@ -100,6 +104,10 @@ function passes(d: DatasetSummary, key: FacetKey, s: HomeSearch): boolean {
       return !s.restricted || (s.restricted === 'yes') === d.restricted;
     case 'health':
       return !s.health || healthOf(d) === s.health;
+    case 'license':
+      return !s.license || (d.licenses ?? []).includes(s.license);
+    case 'task':
+      return !s.task || (d.tasks ?? []).includes(s.task);
   }
 }
 
@@ -137,6 +145,10 @@ export function facetValues(key: FacetKey, datasets: DatasetSummary[], s: HomeSe
         const h = healthOf(d);
         return h ? [h] : [];
       }
+      case 'license':
+        return d.licenses ?? [];
+      case 'task':
+        return d.tasks ?? [];
     }
   };
   const counts = new Map<string, number>();
