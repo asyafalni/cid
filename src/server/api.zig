@@ -65,6 +65,10 @@ pub const Deps = struct {
     /// The host the dashboard signs people in with, when configured (the
     /// sign-in page asks): "Sign in with GitLab" or "with GitHub".
     signin: ?host_mod.Kind = null,
+    /// The Content-Security-Policy of an embed page (`/embed/…`): the
+    /// dashboard itself and the origins CID_EMBED_ORIGINS names may frame
+    /// it. Null: no other site may frame any page (the default).
+    embed_csp: ?[]const u8 = null,
     /// The host the server takes access from (CID_GITLAB_* or
     /// CID_GITHUB_*; docs/access.md): members synced from it, and asked
     /// at creation whether the creator owns the dataset's repository.
@@ -241,7 +245,7 @@ fn handleInner(
         return json(arena, .ok, .{ .ok = true });
     // Public: the sign-in page asks which ways in this server offers.
     if (eql(method, "GET") and eql(target, "/v0/auth/config"))
-        return json(arena, .ok, .{ .gitlab = deps.signin == .gitlab, .github = deps.signin == .github });
+        return json(arena, .ok, .{ .gitlab = deps.signin == .gitlab, .github = deps.signin == .github, .embed = deps.embed_csp != null });
     if (eql(method, "GET") and eql(target, "/v0/me")) return me(arena, deps, scope, caller);
     if (std.mem.startsWith(u8, target, "/v0/me/keys")) return myKeys(arena, deps, scope, caller, method, target, body);
     if (std.mem.startsWith(u8, target, "/v0/me/tokens")) return myTokens(arena, deps, scope, caller, method, target, body);
@@ -644,6 +648,36 @@ const Listing = struct {
 const listing_notes = "240";
 const listing_message = "100";
 const listing_messages = "3";
+
+/// The embed pages' CSP from CID_EMBED_ORIGINS: origins (scheme, host and
+/// an optional port, nothing else) separated by spaces or commas. Null
+/// when it names none; an error, naming it, for anything that is not an
+/// origin, since it goes into a header as it is.
+pub fn embedCsp(arena: std.mem.Allocator, origins: []const u8) error{ OutOfMemory, NotAnOrigin }!?[]const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    try out.appendSlice(arena, "frame-ancestors 'self'");
+    var n: usize = 0;
+    var it = std.mem.tokenizeAny(u8, origins, " ,\t");
+    while (it.next()) |o| {
+        const rest = if (std.mem.startsWith(u8, o, "https://")) o[8..] else if (std.mem.startsWith(u8, o, "http://")) o[7..] else return error.NotAnOrigin;
+        if (rest.len == 0) return error.NotAnOrigin;
+        for (rest) |c| if (!(std.ascii.isAlphanumeric(c) or c == '.' or c == '-' or c == ':')) return error.NotAnOrigin;
+        try out.print(arena, " {s}", .{o});
+        n += 1;
+    }
+    return if (n == 0) null else out.items;
+}
+
+test "embed origins: origins only, into one frame-ancestors" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try std.testing.expectEqualStrings("frame-ancestors 'self' https://wiki.example.com http://docs.local:8080", (try embedCsp(a, "https://wiki.example.com, http://docs.local:8080")).?);
+    try std.testing.expect((try embedCsp(a, "  ")) == null);
+    try std.testing.expectError(error.NotAnOrigin, embedCsp(a, "https://wiki.example.com/page"));
+    try std.testing.expectError(error.NotAnOrigin, embedCsp(a, "wiki.example.com"));
+    try std.testing.expectError(error.NotAnOrigin, embedCsp(a, "https://x.com;script-src *"));
+}
 
 /// Datasets a file search reads at most, newest push first.
 const find_datasets_max = 200;

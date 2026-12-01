@@ -55,6 +55,9 @@ const admin_help =
     \\  CID_GITLAB_OAUTH_ID, CID_GITLAB_OAUTH_SECRET (or CID_GITHUB_OAUTH_ID,
     \\  CID_GITHUB_OAUTH_SECRET), CID_PUBLIC_URL, CID_SESSION_SECRET
     \\             "Sign in with GitLab" (or GitHub) on the dashboard (serve)
+    \\  CID_EMBED_ORIGINS  origins whose pages may frame the dashboard's
+    \\             embed view (/embed/d/<dataset>?release=…), e.g.
+    \\             https://wiki.example.com; none by default (serve)
     \\  CID_BROWSE_DIR  where the server keeps browse indexes, one
     \\             Parquet file per version (default /tmp/cid-browse) (serve)
     \\  CID_WORK_DIR  files in flight: manifests going up, tables a row
@@ -266,6 +269,10 @@ fn runServe(
     if (env.get("CID_BROWSE_DIR")) |dir| deps.browse_dir = dir;
     if (env.get("CID_WORK_DIR")) |dir| deps.work_dir = dir;
     deps.host = host_config;
+    if (env.get("CID_EMBED_ORIGINS")) |origins| {
+        deps.embed_csp = api.embedCsp(std.heap.smp_allocator, origins) catch
+            return fail(io, .usage, "CID_EMBED_ORIGINS names something that is not an origin: give each as https://host or https://host:port, separated by spaces. Fix it, then run 'cid admin serve' again.", .{});
+    }
     if (env.get("CID_GIT_WORKDIR")) |git_workdir| {
         deps.git = .{
             .workdir = git_workdir,

@@ -151,6 +151,14 @@ fn serveAsset(deps: *api.Deps, c: *nilo.Ctx) !void {
     // door's, at the root as on the Hub; dashboard pages start /d/.
     if (hf.isModelFile(path)) return hfDispatch(deps, c);
     const rel = if (path.len > 0 and path[0] == '/') path[1..] else path;
+    // An embed page may be framed by the origins the server names; every
+    // other page, never by another site.
+    if (std.mem.startsWith(u8, path, "/embed/")) {
+        if (deps.embed_csp) |csp| {
+            c.setStaticHeader("Content-Security-Policy", csp) catch {};
+            return sendIndex(c);
+        }
+    }
     noFraming(c);
     inline for (assets.files) |f| {
         if (std.mem.eql(u8, f.path, rel)) {
@@ -172,6 +180,14 @@ fn serveAsset(deps: *api.Deps, c: *nilo.Ctx) !void {
 fn noFraming(c: *nilo.Ctx) void {
     c.setStaticHeader("Content-Security-Policy", "frame-ancestors 'self'") catch {};
     c.setStaticHeader("X-Frame-Options", "SAMEORIGIN") catch {};
+}
+
+/// The app shell, headers already set (an embed page's own).
+fn sendIndex(c: *nilo.Ctx) !void {
+    inline for (assets.files) |f| {
+        if (std.mem.eql(u8, f.path, "index.html")) return c.send(200, f.mime, f.bytes);
+    }
+    try c.send(200, "text/plain; charset=utf-8", "The dashboard is not built into this binary.\n");
 }
 
 fn sendAsset(c: *nilo.Ctx, name: []const u8) !void {

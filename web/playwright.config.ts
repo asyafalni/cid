@@ -54,6 +54,8 @@ export default defineConfig({
       url: `http://127.0.0.1:${port}/v0/ping`,
       reuseExistingServer: true,
       env: {
+        // A wiki of the same site may frame the embed view (pages/Embed.tsx).
+        CID_EMBED_ORIGINS: 'http://wiki.e2e.test',
         CID_DB: 'host=127.0.0.1 port=5433 user=cid password=cid-test dbname=cid_test',
         CID_S3_ENDPOINT: 'http://127.0.0.1:8333',
         CID_S3_ACCESS_KEY: 'cid-test-key',

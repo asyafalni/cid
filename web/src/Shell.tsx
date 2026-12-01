@@ -14,7 +14,9 @@ export function Shell() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const me = useQuery({ queryKey: ['me'], queryFn: getMe, enabled: path !== '/signin' });
-  if (path === '/signin') return <Outlet />;
+  // The sign-in page, and a page framed elsewhere (pages/Embed.tsx), have
+  // the viewport to themselves.
+  if (path === '/signin' || path.startsWith('/embed/')) return <Outlet />;
 
   return (
     <div className="shell">

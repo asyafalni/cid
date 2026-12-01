@@ -1369,6 +1369,39 @@ test('search finds a file by its path across datasets, and opens its folder', as
   await expect(page).toHaveURL(/dir=rows/);
 });
 
+test('embed: a dataset framed by a wiki of the same site reads Browse at one version, and nothing more', async ({ page }) => {
+  await signIn(page);
+  // Only an embed page may be framed, and only by the origins the server names.
+  const framed = await page.request.get('/embed/d/e2e/datasets/boxes');
+  expect(framed.headers()['content-security-policy']).toBe("frame-ancestors 'self' http://wiki.e2e.test");
+  expect(framed.headers()['x-frame-options']).toBeUndefined();
+  const home = await page.request.get('/');
+  expect(home.headers()['content-security-policy']).toBe("frame-ancestors 'self'");
+  expect(home.headers()['x-frame-options']).toBe('SAMEORIGIN');
+
+  // No version asked for: pinned to the newest release, in the URL.
+  await page.goto('/embed/d/e2e/datasets/boxes');
+  await expect(page).toHaveURL(/\/embed\/d\/e2e\/datasets\/boxes\?release=/);
+  // No dashboard around it: no search, no account, no footer.
+  await expect(page.getByRole('button', { name: 'Search datasets and models' })).toHaveCount(0);
+  await expect(page.getByRole('contentinfo')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'e2e/datasets/boxes' })).toHaveAttribute('target', '_blank');
+  await expect(page.getByRole('main').getByRole('searchbox', { name: 'Filter by path' })).toBeVisible();
+
+  // The search dialog offers the code, at the version on screen.
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/d/e2e/datasets/boxes?view=browse');
+  await page.getByRole('button', { name: 'Search datasets and models' }).click();
+  await page.getByRole('combobox', { name: 'Search datasets' }).fill('embed');
+  await page.getByRole('option', { name: /Copy the embed code/ }).click();
+  const code = await page.evaluate(() => navigator.clipboard.readText());
+  expect(code).toMatch(/^<iframe src="http:\/\/127\.0\.0\.1:\d+\/embed\/d\/e2e\/datasets\/boxes\?(release|commit)=/);
+
+  // A restricted dataset is never shown framed.
+  await page.goto('/embed/d/e2e/datasets/faces');
+  await expect(page.getByText(/This dataset is restricted/)).toBeVisible();
+});
+
 test('home: modality and size are chips with their drawings, and modality: is a filter word', async ({ page }) => {
   await signIn(page);
   await page.goto('/?group=e2e');
@@ -2235,7 +2268,7 @@ test('a malformed CSV shows its own error, in words, and the rest of the dataset
   await expect(page.getByRole('row', { name: /tone\.wav/ })).toBeVisible();
 });
 
-const axePages = ['/no/such/page', '/d/e2e/datasets/nope', '/', '/d/e2e/datasets/demo', '/d/e2e/datasets/demo?view=browse', '/d/e2e/datasets/scores?view=browse&num=confidence&num_from=0.2&num_to=0.235', '/d/e2e/datasets/demo?view=files&item=img-a.png', '/d/e2e/datasets/boxes?view=browse', '/d/e2e/datasets/demo?view=browse&type=.txt&mode=table', '/d/e2e/datasets/boxes?view=releases&a=v1.0.0&b=v1.1.0', '/d/e2e/datasets/boxes?view=releases&a=v1.0.0&b=v1.1.0&pair=frames%2Fstreet.png', '/d/e2e/datasets/boxes', '/?type=.txt', '/d/e2e/datasets/faces?view=browse&item=person-01.png', '/d/e2e/datasets/tables?view=browse&release=v1.0.0&item=people.csv', '/d/e2e/datasets/tables?view=releases&a=v1.0.0&b=v1.1.0', '/d/e2e/datasets/media?view=browse&item=tone.wav', '/d/e2e/datasets/media?view=browse&item=notes.txt', '/d/e2e/datasets/media?view=browse&mode=list', '/d/e2e/datasets/attrs2?view=health&release=v1.1.0', '/d/e2e/datasets/boxes?view=browse&mode=sql&sql=SELECT%20split%2C%20count(*)%20FROM%20items%20GROUP%20BY%20split', '/keys', '/tokens'];
+const axePages = ['/no/such/page', '/d/e2e/datasets/nope', '/', '/d/e2e/datasets/demo', '/d/e2e/datasets/demo?view=browse', '/d/e2e/datasets/scores?view=browse&num=confidence&num_from=0.2&num_to=0.235', '/d/e2e/datasets/demo?view=files&item=img-a.png', '/d/e2e/datasets/boxes?view=browse', '/d/e2e/datasets/demo?view=browse&type=.txt&mode=table', '/d/e2e/datasets/boxes?view=releases&a=v1.0.0&b=v1.1.0', '/d/e2e/datasets/boxes?view=releases&a=v1.0.0&b=v1.1.0&pair=frames%2Fstreet.png', '/d/e2e/datasets/boxes', '/?type=.txt', '/d/e2e/datasets/faces?view=browse&item=person-01.png', '/d/e2e/datasets/tables?view=browse&release=v1.0.0&item=people.csv', '/d/e2e/datasets/tables?view=releases&a=v1.0.0&b=v1.1.0', '/d/e2e/datasets/media?view=browse&item=tone.wav', '/d/e2e/datasets/media?view=browse&item=notes.txt', '/d/e2e/datasets/media?view=browse&mode=list', '/d/e2e/datasets/attrs2?view=health&release=v1.1.0', '/d/e2e/datasets/boxes?view=browse&mode=sql&sql=SELECT%20split%2C%20count(*)%20FROM%20items%20GROUP%20BY%20split', '/keys', '/tokens', '/embed/d/e2e/datasets/boxes?release=v1.1.0'];
 
 // Both themes: Daybreak as Playwright's default light scheme, Night flight
 // as the dark one. Each must pass on its own (docs/dashboard.md §3.4).

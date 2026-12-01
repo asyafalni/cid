@@ -4579,3 +4579,48 @@ mark {
   background: color-mix(in srgb, var(--tint) 20%, transparent);
   color: var(--tint);
 }
+
+/* --- embed: a dataset's Browse framed in another page (pages/Embed.tsx) --- */
+
+.embed {
+  min-height: 100vh;
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg);
+}
+
+.embed-bar {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.embed-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.embed-version {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-chip);
+  font-size: 0.8125rem;
+}
+
+.embed-by {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  font-size: 0.8125rem;
+}
+
+.embed-logo {
+  width: 1.25rem;
+}
+
+.embed-note {
+  color: var(--text-muted);
+}

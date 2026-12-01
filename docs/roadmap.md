@@ -462,13 +462,18 @@ Close the "behind" rows without giving up an "ahead" one.
   Search.)
 - ~~**U9. Keyboard everywhere, and "Show command"**~~ (done 2026-11-20 with A2 and
   B9: Browse's keys, the command for the view on screen, the `⌘K` palette).
-- **U10. Embedding.** *Parked 2026-11-21.* A chrome-less view of Browse and of one item
-  (`embed=1`), for wikis and merge requests, under the same access rules, never for a
-  restricted dataset. Parked because GitLab strips iframes from merge requests and its
-  wikis, and the SameSite=Lax sign-in cookie never reaches a frame on another site, so
-  an embed would only work on pages of cid's own site. Decided with it: no other site
-  may frame the dashboard at all (`frame-ancestors 'self'`), which closed a
-  clickjacking gap. Reopen with an allow-list of origins if a same-site wiki wants it.
+- ~~**U10. Embedding.**~~ *Built 2026-12-01, asked for by the owner* (parked 2026-11-21).
+  `/embed/d/<dataset>?release=…`: Browse alone, no top bar or footer, read only,
+  always one version (with none asked for, the newest release, written into the URL),
+  its filters and open item in its own URL, a link out to the full page; a restricted
+  dataset says it is shown in cid alone. Framing stays closed by default: only when
+  the administrator names origins in `CID_EMBED_ORIGINS` do embed pages (and no
+  others) send `frame-ancestors 'self' <origins>`; every other page keeps `'self'` and
+  `X-Frame-Options: SAMEORIGIN`. What made it parked still holds and is said in the
+  docs: the SameSite=Lax session reaches a frame only on the same site (a wiki on the
+  company's own domain), and GitLab strips iframes, so a merge request cannot show one.
+  The search dialog's "Copy the embed code" gives the iframe at the version on screen,
+  on servers that allow it.
 - **U11. Ask people.** Once U1 to U4 are in, sit three engineers who use Hugging Face
   in front of a dataset they know, give them four tasks (find an item, see what
   changed in the last release, get a subset onto their machine, say whether the

@@ -669,7 +669,8 @@ export function getMe(): Promise<Me> {
 }
 
 /** Which host the dashboard signs people in with, if any (one per server). */
-export function getAuthConfig(): Promise<{ gitlab: boolean; github?: boolean }> {
+/** `embed`: other pages of this site may frame a dataset's embed view. */
+export function getAuthConfig(): Promise<{ gitlab: boolean; github?: boolean; embed?: boolean }> {
   return request('/v0/auth/config');
 }
 

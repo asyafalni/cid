@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { findFiles, getBrowse, getOverview, kindLabel, type DatasetSummary } from './api';
+import { findFiles, getAuthConfig, getBrowse, getOverview, kindLabel, type DatasetSummary } from './api';
 import { commandFor, viewStateOf } from './command';
 import { humanBytes } from './format';
 import { Icon, type IconName } from './icons';
@@ -157,6 +157,8 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
   });
   const needle = q.trim().toLowerCase();
   const commit = overview.data?.pinned_commit ?? null;
+  // Whether this server lets other pages of its site frame an embed view.
+  const config = useQuery({ queryKey: ['auth-config'], queryFn: getAuthConfig, staleTime: Infinity });
   const items = useQuery({
     queryKey: ['palette-items', name, commit, needle],
     queryFn: () => getBrowse(name!, commit!, { q: needle, limit: 6, facets: false }),
@@ -240,6 +242,20 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
       actions.push({ key: 'a:command', icon: 'terminal', label: 'Copy the command for this view', kind: 'action', run: () => copyText(shown.command, 'Command copied') });
     if (matches('copy a link to this view'))
       actions.push({ key: 'a:link', icon: 'copy', label: 'Copy a link to this view', kind: 'action', run: () => copyText(window.location.href, 'Link copied') });
+    // Browse at this version, for a page of the same site to frame (a
+    // wiki's); never a restricted dataset's, which is shown in cid alone.
+    if (config.data?.embed && !o.restricted && matches('copy the embed code')) {
+      const version: Record<string, string> = state.pinned ? { release: state.pinned } : o.pinned_commit ? { commit: o.pinned_commit } : {};
+      const src = `${window.location.origin}/embed/d/${name}?${new URLSearchParams(version)}`;
+      const title = `${name}${state.pinned ? ` ${state.pinned}` : ''} in cid`;
+      actions.push({
+        key: 'a:embed',
+        icon: 'browse',
+        label: 'Copy the embed code',
+        kind: 'action',
+        run: () => copyText(`<iframe src="${src}" title="${title}" width="100%" height="640" style="border:0" loading="lazy"></iframe>`, 'Embed code copied'),
+      });
+    }
 
     const inside: Row[] = [];
     for (const c of o.commits)

@@ -9,6 +9,7 @@ import { Shell } from './Shell';
 import { SignIn } from './pages/SignIn';
 import { Home } from './pages/Home';
 import { DatasetOverview } from './pages/DatasetOverview';
+import { Embed, type EmbedSearch } from './pages/Embed';
 import { Keys } from './pages/Keys';
 import { Tokens } from './pages/Tokens';
 import { NotFound } from './pages/NotFound';
@@ -161,6 +162,22 @@ const datasetRoute = createRoute({
 
 export { datasetRoute };
 
+// A dataset's Browse for another page of the same site to frame
+// (pages/Embed.tsx): its own URL state, no shell around it.
+const embedRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/embed/d/$',
+  validateSearch: (search: Record<string, unknown>): EmbedSearch => {
+    const out: Record<string, unknown> = {};
+    for (const k of ['release', 'commit', 'item', 'q', 'split', 'class', 'type', 'anns', 'attr', 'identity', 'size', 'author', 'policy', 'num', 'num_from', 'num_to', 'rows'] as const)
+      if (typeof search[k] === 'string') out[k] = search[k];
+    if (search.mode === 'table' || search.mode === 'gallery' || search.mode === 'list' || search.mode === 'sql') out.mode = search.mode;
+    if (typeof search.row === 'number') out.row = search.row;
+    return out as EmbedSearch;
+  },
+  component: Embed,
+});
+
 const keysRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/keys',
@@ -175,7 +192,7 @@ const tokensRoute = createRoute({
   component: Tokens,
 });
 
-const routeTree = rootRoute.addChildren([signInRoute, homeRoute, datasetRoute, keysRoute, tokensRoute]);
+const routeTree = rootRoute.addChildren([signInRoute, homeRoute, datasetRoute, embedRoute, keysRoute, tokensRoute]);
 
 // Search values are plain text: a release named 2024, a filter of 0 or a
 // path like 123.jpg read as written, never JSON-quoted (anns=0, not
