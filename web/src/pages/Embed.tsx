@@ -114,16 +114,17 @@ export function Embed() {
       {bar}
       <main>
         <BrowseTab
-        name={name}
-        overview={o}
-        commit={commit}
-        openItem={search.item}
-        onOpenItem={(path) => setSearch({ item: path, rows: undefined, row: undefined })}
-        rowFilter={search.rows}
-        onRowFilter={(rows) => setSearch({ rows })}
-        row={search.row === undefined ? undefined : String(search.row)}
-        onRow={(row) => setSearch({ row: row === undefined ? undefined : Number(row) })}
-        filters={{ mode: search.mode, q: search.q, split: search.split, cls: search.class, type: search.type, anns: search.anns, attr: search.attr, identity: search.identity, size: search.size, author: search.author, policy: search.policy, num: search.num, numFrom: search.num_from, numTo: search.num_to }}
+          embedded
+          name={name}
+          overview={o}
+          commit={commit}
+          openItem={search.item}
+          onOpenItem={(path) => setSearch({ item: path, rows: undefined, row: undefined })}
+          rowFilter={search.rows}
+          onRowFilter={(rows) => setSearch({ rows })}
+          row={search.row === undefined ? undefined : String(search.row)}
+          onRow={(row) => setSearch({ row: row === undefined ? undefined : Number(row) })}
+          filters={{ mode: search.mode, q: search.q, split: search.split, cls: search.class, type: search.type, anns: search.anns, attr: search.attr, identity: search.identity, size: search.size, author: search.author, policy: search.policy, num: search.num, numFrom: search.num_from, numTo: search.num_to }}
           onFilters={(patch) => setSearch(patch as Partial<EmbedSearch>)}
         />
       </main>

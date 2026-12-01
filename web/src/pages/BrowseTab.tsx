@@ -60,6 +60,7 @@ export function BrowseTab({
   onRowFilter,
   row,
   onRow,
+  embedded = false,
 }: {
   name: string;
   overview: Overview;
@@ -74,6 +75,8 @@ export function BrowseTab({
   /** The open table item's linked row, from the URL. */
   row?: string;
   onRow?: (row: string | undefined) => void;
+  /** Shown framed in another page (pages/Embed.tsx): its links open cid in a tab of their own. */
+  embedded?: boolean;
 }) {
   const setMode = (m: 'gallery' | 'table' | 'list' | 'sql') => onFilters({ mode: m });
 
@@ -562,7 +565,7 @@ export function BrowseTab({
       )}
 
       {openItem !== undefined && !open && openFetched.isSuccess && (
-        <MissingItem name={name} path={openItem} onClose={() => onOpenItem(undefined)} />
+        <MissingItem name={name} path={openItem} onClose={() => onOpenItem(undefined)} embedded={embedded} />
       )}
 
       {open && (
@@ -590,7 +593,7 @@ export function BrowseTab({
 // A link to an item this version does not hold (a path from another
 // release, a typo, a deleted file): said in words, with the releases that
 // do hold it, from its history; never a page that silently shows nothing.
-export function MissingItem({ name, path, onClose }: { name: string; path: string; onClose: () => void }) {
+export function MissingItem({ name, path, onClose, embedded = false }: { name: string; path: string; onClose: () => void; embedded?: boolean }) {
   const history = useQuery({ queryKey: ['history', name, path], queryFn: () => getHistory(name, path) });
   const holding = [
     ...new Set(
@@ -610,7 +613,14 @@ export function MissingItem({ name, path, onClose }: { name: string; path: strin
           {holding.slice(0, 5).map((r, i) => (
             <span key={r}>
               {i > 0 && ', '}
-              <Link to="/d/$" params={{ _splat: name }} search={{ view: 'browse', release: r, item: path }}>
+              {/* Framed (pages/Embed.tsx), the full page opens in a tab of
+                  its own: the frame shows the embed alone (Shell). */}
+              <Link
+                to="/d/$"
+                params={{ _splat: name }}
+                search={{ view: 'browse', release: r, item: path }}
+                {...(embedded ? { target: '_blank', rel: 'noopener' } : {})}
+              >
                 {r}
               </Link>
             </span>
