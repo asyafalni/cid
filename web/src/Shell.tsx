@@ -7,6 +7,31 @@ import { AirshipMark } from './Airship';
 import { Search } from './SearchDialog';
 import { TopbarSlot } from './topbar';
 
+/** Whether this page is inside another page's frame. A frame of another
+ *  origin cannot be asked about its parent; that it refuses is the answer. */
+function framed(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+/** What a frame shows of any page that is not an embed: the way to it. */
+function NotFramed() {
+  return (
+    <div className="embed">
+      <p className="embed-note">
+        Only a dataset's embed page is shown inside another page.{' '}
+        <a href={window.location.href} target="_blank" rel="noopener">
+          Open this page in cid
+        </a>
+        .
+      </p>
+    </div>
+  );
+}
+
 // The shell: a top bar (wordmark, search, theme, account), the deck, and
 // a footer carrying the tagline. The sign-in page gets the whole viewport
 // to itself.
@@ -16,7 +41,14 @@ export function Shell() {
   const me = useQuery({ queryKey: ['me'], queryFn: getMe, enabled: path !== '/signin' });
   // The sign-in page, and a page framed elsewhere (pages/Embed.tsx), have
   // the viewport to themselves.
-  if (path === '/signin' || path.startsWith('/embed/')) return <Outlet />;
+  if (path.startsWith('/embed/')) return <Outlet />;
+  // Inside a frame, only an embed page is shown. The server lets another
+  // site frame /embed/ and nothing else, but this is one app: a link
+  // inside an embed moves to another page without asking the server
+  // again, and would put the whole dashboard, a person's keys and tokens
+  // with it, in a frame of that site, under whatever it draws on top.
+  if (framed()) return <NotFramed />;
+  if (path === '/signin') return <Outlet />;
 
   return (
     <div className="shell">

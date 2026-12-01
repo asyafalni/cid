@@ -1400,6 +1400,30 @@ test('embed: a dataset framed by a wiki of the same site reads Browse at one ver
   // A restricted dataset is never shown framed.
   await page.goto('/embed/d/e2e/datasets/faces');
   await expect(page.getByText(/This dataset is restricted/)).toBeVisible();
+
+  // Inside a frame the app shows an embed page and no other: moving on
+  // from one without a new request (as a link in it does) must not put the
+  // dashboard, with a person's keys and tokens, in the framing page.
+  await page.goto('/embed/d/e2e/datasets/boxes?release=v1.1.0');
+  await page.evaluate(() => {
+    const f = document.createElement('iframe');
+    f.name = 'wiki';
+    f.src = '/embed/d/e2e/datasets/boxes?release=v1.1.0';
+    f.style.cssText = 'width:900px;height:600px';
+    document.body.append(f);
+  });
+  const frame = page.frameLocator('iframe[name="wiki"]');
+  await expect(frame.getByRole('searchbox', { name: 'Filter by path' })).toBeVisible();
+  for (const to of ['/tokens', '/keys', '/', '/d/e2e/datasets/boxes']) {
+    await page.frame({ name: 'wiki' })!.evaluate((path) => {
+      history.pushState({}, '', path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, to);
+    await expect(frame.getByText("Only a dataset's embed page is shown inside another page.")).toBeVisible();
+    await expect(frame.getByRole('link', { name: 'Open this page in cid' })).toHaveAttribute('target', '_blank');
+    await expect(frame.getByRole('button', { name: 'Search datasets and models' })).toHaveCount(0);
+    await expect(frame.getByRole('heading')).toHaveCount(0);
+  }
 });
 
 test('home: modality and size are chips with their drawings, and modality: is a filter word', async ({ page }) => {
