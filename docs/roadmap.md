@@ -644,8 +644,9 @@ today is the hub's own ground: finding one thing among many, and saying how to u
      (written in `CARD.md` since 2026-12-01).
   7. ~~**A file by its path, across every dataset**~~ (built 2026-12-01, asked for by
      the owner): the search dialog's Files group, from three characters, asks
-     `/v0/files?q=`, which reads the path column of the newest version of each
-     dataset the viewer may read, from the browse index the server already keeps
+     `/v0/files?q=`, which reads the path column of the head of main of each
+     dataset the viewer may read (so a file pushed and not yet released is found too;
+     a reader may read the head), from the browse index the server already keeps
      for it. Light, as the owner set it: no index of every path and no table of its
      own; an index not on the server's disk is neither built nor fetched for it
      (the group says "in 37 of 40 datasets"); at most 200 datasets, newest push
