@@ -3468,6 +3468,39 @@ test "item identity: re-encoding keeps annotations; identical files at two paths
     try std.testing.expectEqual(cid.state.Changes{ .deleted = 1, .ann_added = 1, .ann_changed = 1, .ann_removed = 1 }, try std.json.parseFromSliceLeaky(cid.state.Changes, arena, kept[1].changes.?, .{}));
 }
 
+/// A dataset and everything that names it, gone from the test database:
+/// for a test that makes a large one. The dashboard's suite, run on this
+/// database after, takes every dataset to hold under a thousand items.
+/// Every table that refers to one of its commits, then every table that
+/// refers to the dataset, as the catalog names them, a few rounds over so
+/// children go before their parents.
+fn forgetDataset(arena: std.mem.Allocator, db: anytype, fscope: anytype, ds_id: []const u8) !void {
+    _ = try db.exec(fscope, "SET cid.maintenance = 'on'", .{});
+    inline for (.{ "item_revisions", "annotation_revisions" }) |table| {
+        _ = try db.exec(fscope, "DELETE FROM " ++ table ++ " WHERE dataset_id = $1::uuid", .{ds_id});
+    }
+    const sweep = try std.fmt.allocPrintSentinel(arena,
+        \\DO $$ DECLARE r record; BEGIN
+        \\  FOR r IN SELECT k.conrelid::regclass AS t, a.attname AS c FROM pg_constraint k
+        \\    JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
+        \\    WHERE k.confrelid = 'commits'::regclass AND k.contype = 'f' AND k.conrelid <> 'commits'::regclass LOOP
+        \\    EXECUTE format('DELETE FROM %s WHERE %I IN (SELECT commit_id FROM commits WHERE dataset_id = %L)', r.t, r.c, '{s}');
+        \\  END LOOP;
+        \\  FOR round IN 1..4 LOOP
+        \\    FOR r IN SELECT k.conrelid::regclass AS t, a.attname AS c FROM pg_constraint k
+        \\      JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
+        \\      WHERE k.confrelid = 'datasets'::regclass AND k.contype = 'f' LOOP
+        \\      BEGIN EXECUTE format('DELETE FROM %s WHERE %I = %L', r.t, r.c, '{s}');
+        \\      EXCEPTION WHEN foreign_key_violation THEN NULL; END;
+        \\    END LOOP;
+        \\  END LOOP;
+        \\  DELETE FROM datasets WHERE dataset_id = '{s}';
+        \\END $$
+    , .{ ds_id, ds_id, ds_id }, 0);
+    _ = try db.exec(fscope, sweep, .{});
+    _ = try db.exec(fscope, "RESET cid.maintenance", .{});
+}
+
 test "a version read with its batches fetched and processed at once is the same, byte for byte" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -3547,29 +3580,7 @@ test "a version read with its batches fetched and processed at once is the same,
     try std.testing.expectEqualStrings(&written[0].hash_hex.?, &written[1].hash_hex.?);
     for (&outs[0], &outs[1]) |*one, *other| try std.testing.expectEqualStrings(one.written(), other.written());
 
-    // Gone again: the dashboard's suite, run on this database after, takes
-    // every dataset to hold under a thousand items.
-    // Every table that refers to a dataset, as the catalog names them, a few
-    // rounds over so children go before their parents.
-    _ = try db.exec(&fscope, "SET cid.maintenance = 'on'", .{});
-    inline for (.{ "item_revisions", "annotation_revisions" }) |table| {
-        _ = try db.exec(&fscope, "DELETE FROM " ++ table ++ " WHERE dataset_id = $1::uuid", .{ds_id});
-    }
-    const sweep = try std.fmt.allocPrintSentinel(arena,
-        \\DO $$ DECLARE r record; BEGIN
-        \\  FOR round IN 1..4 LOOP
-        \\    FOR r IN SELECT k.conrelid::regclass AS t, a.attname AS c FROM pg_constraint k
-        \\      JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
-        \\      WHERE k.confrelid = 'datasets'::regclass AND k.contype = 'f' LOOP
-        \\      BEGIN EXECUTE format('DELETE FROM %s WHERE %I = %L', r.t, r.c, '{s}');
-        \\      EXCEPTION WHEN foreign_key_violation THEN NULL; END;
-        \\    END LOOP;
-        \\  END LOOP;
-        \\  DELETE FROM datasets WHERE dataset_id = '{s}';
-        \\END $$
-    , .{ ds_id, ds_id }, 0);
-    _ = try db.exec(&fscope, sweep, .{});
-    _ = try db.exec(&fscope, "RESET cid.maintenance", .{});
+    try forgetDataset(arena, db, &fscope, ds_id);
 }
 
 test "annotated releases: v2 manifest with JCS rows, verify catches smuggled boxes" {
@@ -5485,6 +5496,8 @@ test "a push's changes are recorded a batch at a time: in their order, each path
     // The state the server composes is the one these changes describe.
     const state = try remote.state(arena, &third.toString());
     try std.testing.expectEqual(@as(usize, n + 1), state.len);
+
+    try forgetDataset(arena, db, &fscope, ds_id);
 }
 
 test "gc: never deletes what a release or branch head holds; collected bytes can come back" {
