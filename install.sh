@@ -52,10 +52,10 @@ sha256() {
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 say "Downloading $name"
-fetch "$base/$name" "$TMP/$name" || die "could not download $base/$name. Check the address and your connection, then run this again."
+fetch "$base/$name" "$TMP/$name" || die "could not download $base/$name. Check your connection; if it is fine, this release has no build for this machine yet (one can follow its release by a while): run this again later, or install the one before with CID_VERSION=<its tag>."
 fetch "$base/SHA256SUMS" "$TMP/SHA256SUMS" || die "could not download $base/SHA256SUMS, so the archive cannot be checked. Run this again."
 want="$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1 }' "$TMP/SHA256SUMS")"
-[ -n "$want" ] || die "SHA256SUMS does not list $name; nothing was installed."
+[ -n "$want" ] || die "this release has no $name yet (a build can follow its release by a while); nothing was installed. Run this again later, or install the one before with CID_VERSION=<its tag>."
 got="$(sha256 "$TMP/$name")"
 [ "$got" = "$want" ] || die "$name does not match its checksum (got $got, want $want); nothing was installed. Run this again."
 

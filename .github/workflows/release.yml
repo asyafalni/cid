@@ -15,7 +15,10 @@ permissions:
 jobs:
   build:
     strategy:
-      fail-fast: true
+      # Each platform on its own: one that never starts (GitHub's Apple
+      # silicon runners have waited out their queue several times) must not
+      # cancel the others.
+      fail-fast: false
       matrix:
         include:
           # ReleaseSafe: an out-of-bounds or an overflow stops cid with its
@@ -90,8 +93,15 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  # Published once Linux (both) and macOS on Intel are built; macOS on
+  # Apple silicon joins when it is. If its runner never came, re-running
+  # the failed jobs (`gh run rerun <run> --failed`) builds it and runs this
+  # again, which attaches it and rewrites SHA256SUMS to list it. Until then
+  # install.sh on such a Mac says the build is still on its way.
   publish:
     needs: build
+    # Whatever became of each build; the next step decides.
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -100,11 +110,24 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: The platforms a release cannot be without
+        run: |
+          set -eu
+          for p in linux-x86_64 linux-arm64 macos-x86_64; do
+            [ -f "dist/cid-$p.tar.gz" ] || { echo "cid-$p.tar.gz was not built: nothing is published"; exit 1; }
+          done
+          [ -f dist/cid-macos-arm64.tar.gz ] || echo "::warning::macOS on Apple silicon was not built; re-run the failed jobs to attach it"
       - name: Checksums
         run: cd dist && sha256sum cid-*.tar.gz > SHA256SUMS && cat SHA256SUMS
       - name: The release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --title "cid ${GITHUB_REF_NAME#v}" --generate-notes \
-            dist/cid-*.tar.gz dist/SHA256SUMS install.sh
+          set -eu
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # A re-run: what was built since is attached, the sums replaced.
+            gh release upload "$GITHUB_REF_NAME" --clobber dist/cid-*.tar.gz dist/SHA256SUMS
+          else
+            gh release create "$GITHUB_REF_NAME" --title "cid ${GITHUB_REF_NAME#v}" --generate-notes \
+              dist/cid-*.tar.gz dist/SHA256SUMS install.sh
+          fi
