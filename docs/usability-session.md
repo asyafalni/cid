@@ -3,7 +3,7 @@
 One hour, three engineers, one at a time. They use cid on a dataset they already
 know while you watch and say nothing. What they stumble on goes to the top of the
 roadmap's Tier U. This page is everything the person running it needs: who to
-ask, what to set up, the five tasks, what to say, and what to write down.
+ask, what to set up, the six tasks, what to say, and what to write down.
 
 ## Who
 
@@ -43,13 +43,16 @@ During the tasks, the only things you may say:
 - "Let's move on." after about five minutes stuck on one task.
 - Nothing else. Not "it's under Browse", not "nearly".
 
-## The five tasks
+## The six tasks
 
 Hand each over on a card, one at a time. The words are deliberately not cid's
 (no "release", "compare", "subset"), so they show whether people find the words.
 
-1. **Find one thing.** "There's a file called `<name>` in `<dataset>`. Open it and
-   tell me what's in it." *Watch:* search, the sidebar, Browse or Files, the drawer.
+1. **Find one thing.** "There's a file called `<name>` somewhere on this server.
+   Open it and tell me what's in it." (Do not name the dataset: since 2026-12-01 the
+   search dialog finds a file by its path across datasets.) *Watch:* whether they
+   open search (`/` or Ctrl K) or hunt dataset by dataset, the Files group, Browse
+   or Files, the drawer.
 2. **What's new.** "Something changed in this dataset recently. Tell me what." *Watch:*
    whether they find the release history and compare, and whether they read the
    change correctly.
@@ -61,6 +64,12 @@ Hand each over on a card, one at a time. The words are deliberately not cid's
 5. **Give it to someone else.** "A colleague needs this in their Python notebook
    with no setup. What do you send them?" *Watch:* the `datasets` and AI agent tabs,
    tokens, whether they reach for a clone instead.
+6. **Say what it is for.** (Someone who produces data, on a file dataset of theirs.)
+   "Someone new opens this dataset tomorrow. Make sure they know what it is for and
+   what they may do with it." *Watch:* whether they find that the card is a
+   `CARD.md` they push (the empty card says so on a file dataset's page), the
+   `## Purpose` and `## License` headings, and whether the licence then shows on the
+   home page's License filter.
 
 Ten minutes each at most. If they finish early, ask "Is there anything you'd want
 to do with this dataset that you couldn't?"
@@ -78,7 +87,7 @@ For each task, on one line each:
 | Words that failed | any label, button or message they misread or skipped |
 | What they said | their words, verbatim, when surprised, pleased or annoyed |
 
-After the five tasks, three questions, their answers verbatim:
+After the tasks, three questions, their answers verbatim:
 
 1. "What was the hardest part?"
 2. "What would you miss, compared with how you work now?"
