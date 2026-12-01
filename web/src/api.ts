@@ -282,6 +282,19 @@ export type BrowseQuery = {
   sample?: boolean;
 };
 
+/** Files whose path holds `q`, across the datasets the viewer may read:
+ * only versions whose browse index the server already keeps (never a
+ * restricted dataset's), at most 50 files. */
+export type FoundFiles = {
+  files: { dataset: string; path: string; size: number }[];
+  more: boolean;
+  searched: number;
+  not_searched: number;
+};
+export function findFiles(q: string): Promise<FoundFiles> {
+  return request<FoundFiles>(`/v0/files?${new URLSearchParams({ q })}`);
+}
+
 /** One page of a version, filtered on the server (docs/dashboard.md,
  * Browse API). An empty split or class is a value ("none"), so only an
  * absent filter is left out of the URL. */

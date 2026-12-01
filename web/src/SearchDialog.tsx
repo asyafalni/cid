@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { getBrowse, getOverview, kindLabel, type DatasetSummary } from './api';
+import { findFiles, getBrowse, getOverview, kindLabel, type DatasetSummary } from './api';
 import { commandFor, viewStateOf } from './command';
 import { humanBytes } from './format';
 import { Icon, type IconName } from './icons';
@@ -19,6 +19,12 @@ import { filterWords, offers, pieces, search, type Mark } from './search';
 // Escape closes; empty, it offers the way back to what this person uses.
 
 /** A text with the stretches a search matched marked (`<mark>`). */
+/** Where `needle` stands in `text` (any case), as the one stretch to mark. */
+function markOf(text: string, needle: string): Mark[] {
+  const at = text.toLowerCase().indexOf(needle);
+  return at < 0 ? [] : [[at, at + needle.length]];
+}
+
 export function Marked({ text, marks }: { text: string; marks: Mark[] }) {
   if (marks.length === 0) return <>{text}</>;
   return (
@@ -155,6 +161,20 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
     queryKey: ['palette-items', name, commit, needle],
     queryFn: () => getBrowse(name!, commit!, { q: needle, limit: 6, facets: false }),
     enabled: name !== null && commit !== null && needle.length >= 2,
+  });
+
+  // Files by their path, across datasets: asked once the typing pauses,
+  // from three characters (the server reads only what it already keeps).
+  const [fileNeedle, setFileNeedle] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setFileNeedle(needle.length >= 3 && !needle.includes(':') ? needle : ''), 250);
+    return () => clearTimeout(t);
+  }, [needle]);
+  const files = useQuery({
+    queryKey: ['find-files', fileNeedle],
+    queryFn: () => findFiles(fileNeedle),
+    enabled: fileNeedle !== '',
+    staleTime: 30_000,
   });
 
   const pin: Record<string, string> = {};
@@ -301,6 +321,32 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
       .slice(0, most - starred.length);
     if (starred.length > 0) groups.push({ title: 'Starred', rows: starred.map((d) => datasetRow(d)) });
     if (recent.length > 0) groups.push({ title: 'Recently viewed', rows: recent.map((d) => datasetRow(d)) });
+  }
+  // Files, by their path, in any dataset (its Files tab, at their folder).
+  if (fileNeedle !== '' && fileNeedle === needle && files.data && files.data.files.length > 0) {
+    const fd = files.data;
+    groups.push({
+      title: fd.not_searched > 0 ? `Files (in ${fd.searched} of ${fd.searched + fd.not_searched} datasets)` : 'Files',
+      rows: fd.files.slice(0, most).map((f) => {
+        const slash = f.path.lastIndexOf('/');
+        return {
+          key: `file:${f.dataset}:${f.path}`,
+          icon: 'file' as const,
+          label: (
+            <span className="data">
+              <Marked text={f.path} marks={markOf(f.path, needle)} />
+            </span>
+          ),
+          kind: 'file',
+          facts: (
+            <>
+              {f.dataset} · {humanBytes(f.size)}
+            </>
+          ),
+          target: { to: '/d/$', params: { _splat: f.dataset }, search: { view: 'files', ...(slash > 0 ? { dir: f.path.slice(0, slash) } : {}) } },
+        };
+      }),
+    });
   }
   // The pages of the dashboard itself.
   const pages: Row[] = [];

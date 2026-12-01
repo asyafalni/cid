@@ -1237,3 +1237,29 @@ test "browse: pages, facets, cursor, the open item, sizes, folders and compare" 
     const ann_lines = try std.Io.Dir.cwd().readFileAlloc(io, out.anns, arena, .limited(1 << 20));
     try std.testing.expect(std.mem.indexOf(u8, ann_lines, "\"ann\":\"changed\",\"id\":\"x1\",\"kind\":\"box\",\"class\":\"person\",\"item_path\":\"img/a.jpg\"") != null);
 }
+
+/// A file found by its path, in one of the indexes searched.
+pub const FoundFile = struct {
+    /// Which of `items` it is in, by its position.
+    index: u32,
+    path: []const u8,
+    size: u64,
+};
+
+/// Paths holding `q` (any case), across several versions' items indexes at
+/// once: the path column alone is read, every match under a `limit`, in
+/// path order within each index. Nothing but the indexes is read.
+pub fn findPaths(arena: std.mem.Allocator, db: *duck.Db, items: []const []const u8, q: []const u8, limit: u32) Error![]FoundFile {
+    if (items.len == 0) return &.{};
+    var list: std.ArrayList(u8) = .empty;
+    for (items, 0..) |p, i| try list.print(arena, "{s}'{s}'", .{ if (i == 0) "" else ", ", try quote(arena, p) });
+    const sql = try std.fmt.allocPrint(arena,
+        \\SELECT coalesce(to_json(list(json_object('index', i, 'path', path, 'size', size) ORDER BY i, path)), '[]'::JSON)::VARCHAR
+        \\FROM (SELECT list_position([{0s}], filename) - 1 AS i, path, size
+        \\  FROM read_parquet([{0s}], filename = true)
+        \\  WHERE contains(lower(path), lower($1::VARCHAR))
+        \\  ORDER BY i, path LIMIT {1d})
+    , .{ list.items, limit });
+    const text = (try db.scalarTextArgs(arena, sql, &.{.{ .text = q }})) orelse return &.{};
+    return std.json.parseFromSliceLeaky([]FoundFile, arena, text, .{ .ignore_unknown_fields = true }) catch error.QueryFailed;
+}

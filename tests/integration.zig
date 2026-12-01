@@ -5500,6 +5500,82 @@ test "a push's changes are recorded a batch at a time: in their order, each path
     try forgetDataset(arena, db, &fscope, ds_id);
 }
 
+test "a file found by its path across datasets: only indexes already on disk, never a restricted dataset's" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+
+    var fixture: cid.db.Standalone = undefined;
+    try openFixture(&fixture);
+    defer fixture.close();
+    var fscope = cid.db.Run.init(std.testing.allocator);
+    defer fscope.deinit();
+    const db = &fixture.db;
+    _ = try runMigrations();
+    var s3c: cid.blob.Client = undefined;
+    try openBlobs(&s3c, io);
+    defer s3c.deinit();
+    var standalone: cid.db.Standalone = undefined;
+    try standalone.open(std.testing.allocator, conninfo);
+    defer standalone.close();
+    var scope = cid.db.Run.init(std.testing.allocator);
+    defer scope.deinit();
+    var browse_tmp = std.testing.tmpDir(.{});
+    defer browse_tmp.cleanup();
+    const browse_dir = try browse_tmp.dir.realPathFileAlloc(io, ".", arena);
+    var deps: cid.api.Deps = .{ .db = &standalone.db, .s3 = &s3c, .io = io, .gpa = std.testing.allocator, .token = "test-token", .browse_dir = browse_dir, .work_dir = browse_dir };
+    var direct: DirectTransport = .{ .deps = &deps, .scope = &scope, .auth = "Bearer test-token" };
+    const n = std.Io.Timestamp.now(io, .real).nanoseconds;
+    // A word no other test's paths hold, so the answer is this test's.
+    const word = try std.fmt.allocPrint(arena, "calib{d}", .{n});
+
+    var ids: [3][]const u8 = undefined;
+    for (&ids, [_][]const u8{ "a", "b", "secret" }) |*id, which| {
+        const name = try std.fmt.allocPrint(arena, "test/datasets/find-{s}-{d}", .{ which, n });
+        const remote: cid.client.remote.Remote = .{ .t = direct.transport(), .name = name, .gpa = std.testing.allocator };
+        var producer = std.testing.tmpDir(.{ .iterate = true });
+        defer producer.cleanup();
+        var cache = std.testing.tmpDir(.{});
+        defer cache.cleanup();
+        try producer.dir.createDirPath(io, "audio");
+        try producer.dir.writeFile(io, .{ .sub_path = try std.fmt.allocPrint(arena, "audio/{s}-0042.wav", .{word}), .data = name });
+        try producer.dir.writeFile(io, .{ .sub_path = "other.txt", .data = "nothing" });
+        try cid.client.workspace.init(arena, io, producer.dir, try std.fmt.allocPrint(arena, "cid@test:{s}", .{name}), "g@h:find.git");
+        var ws = try cid.client.workspace.open(arena, io, producer.dir);
+        _ = try cid.client.workspace.add(arena, io, &ws, cache.dir, &.{"."});
+        _ = try cid.client.workspace.commit(arena, io, &ws, "files", "user:test");
+        try remote.createDataset(arena, "g@h:find.git");
+        _ = try cid.client.sync.push(arena, io, &ws, cache.dir, &remote);
+        id.* = (try db.rawOne([]const u8, &fscope, "SELECT dataset_id::text FROM datasets WHERE name = $1", .{name})).?;
+    }
+    // "secret" is restricted; "b" has no index on this server's disk yet.
+    _ = try db.exec(&fscope, "UPDATE datasets SET restricted = true WHERE dataset_id = $1::uuid", .{ids[2]});
+    for ([_]usize{ 0, 2 }) |i| {
+        const head = (try db.rawOne([]const u8, &fscope, "SELECT commit_id::text FROM refs WHERE dataset_id = $1::uuid AND name = 'main'", .{ids[i]})).?;
+        const name = (try db.rawOne([]const u8, &fscope, "SELECT name FROM datasets WHERE dataset_id = $1::uuid", .{ids[i]})).?;
+        const page = cid.api.handle(arena, &deps, &scope, "GET", try std.fmt.allocPrint(arena, "/v0/datasets/{s}/-/browse?commit={s}&limit=1", .{ name, head }), "Bearer test-token", "");
+        try std.testing.expectEqual(std.http.Status.ok, page.status);
+    }
+
+    const found = cid.api.handle(arena, &deps, &scope, "GET", try std.fmt.allocPrint(arena, "/v0/files?q={s}-0042", .{word}), "Bearer test-token", "");
+    try std.testing.expectEqual(std.http.Status.ok, found.status);
+    const Hit = struct { dataset: []const u8, path: []const u8 };
+    const Answer = struct { files: []const Hit, searched: u64, not_searched: u64 };
+    const answer = try std.json.parseFromSliceLeaky(Answer, arena, found.body, .{ .ignore_unknown_fields = true });
+    var mine: usize = 0;
+    for (answer.files) |h| if (std.mem.indexOf(u8, h.path, word) != null) {
+        mine += 1;
+        try std.testing.expect(std.mem.indexOf(u8, h.dataset, "-a-") != null); // never b (no index), never secret
+    };
+    try std.testing.expectEqual(@as(usize, 1), mine);
+    try std.testing.expect(answer.not_searched >= 1);
+    const short = cid.api.handle(arena, &deps, &scope, "GET", "/v0/files?q=ab", "Bearer test-token", "");
+    try std.testing.expectEqual(std.http.Status.bad_request, short.status);
+
+    for (ids) |id| try forgetDataset(arena, db, &fscope, id);
+}
+
 test "gc: never deletes what a release or branch head holds; collected bytes can come back" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();

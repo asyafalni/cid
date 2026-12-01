@@ -637,7 +637,15 @@ today is the hub's own ground: finding one thing among many, and saying how to u
   6. **What is inside, not only names**: classes and file types (now), release
      names and their notes, the newest commit messages, and the card's own text
      (written in `CARD.md` since 2026-12-01).
-  7. **A file by its path, across every dataset** ("where is `calib-0042.wav`?").
+  7. ~~**A file by its path, across every dataset**~~ (built 2026-12-01, asked for by
+     the owner): the search dialog's Files group, from three characters, asks
+     `/v0/files?q=`, which reads the path column of the newest version of each
+     dataset the viewer may read, from the browse index the server already keeps
+     for it. Light, as the owner set it: no index of every path and no table of its
+     own; an index not on the server's disk is neither built nor fetched for it
+     (the group says "in 37 of 40 datasets"); at most 200 datasets, newest push
+     first, 50 files; never a restricted dataset's. 200 indexes, one of them 1M
+     paths: 0.08 s, 35 MB.
      *Parked by the owner 2026-11-28, with its design:* paths live in each
      version's browse index, and a server keeps only its 32 most recent indexes on
      disk, so asking a thousand datasets that way is a thousand fetches a query.

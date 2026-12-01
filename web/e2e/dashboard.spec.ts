@@ -1351,6 +1351,24 @@ test('home: the licences and tasks the cards name are filters, chips and words',
   await expect(page.getByRole('link', { name: 'e2e/datasets/many', exact: true })).toHaveCount(0);
 });
 
+test('search finds a file by its path across datasets, and opens its folder', async ({ page }) => {
+  await signIn(page);
+  // Its newest version's index is on the server's disk once it is browsed.
+  const browsed = page.waitForResponse((r) => r.url().includes('/-/browse?') && r.status() === 200);
+  await page.goto('/d/e2e/datasets/many?view=browse&branch=main');
+  await browsed;
+  await page.getByRole('button', { name: 'Search datasets and models' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox', { name: 'Search datasets' }).fill('0131.t');
+  const files = dialog.getByRole('listbox', { name: 'Search results' }).getByRole('group', { name: /^Files/ });
+  const row = files.getByRole('option', { name: /rows\/0131\.txt/ });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('e2e/datasets/many');
+  await row.click();
+  await expect(page).toHaveURL(/\/d\/e2e\/datasets\/many\?.*view=files/);
+  await expect(page).toHaveURL(/dir=rows/);
+});
+
 test('home: modality and size are chips with their drawings, and modality: is a filter word', async ({ page }) => {
   await signIn(page);
   await page.goto('/?group=e2e');

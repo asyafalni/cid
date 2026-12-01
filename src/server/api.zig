@@ -278,6 +278,20 @@ fn handleInner(
         return errorResponse(arena, .unauthorized, "listing needs you signed in", try std.fmt.allocPrint(arena, "Run the sign-in again: {s} on the dashboard, or the server token.", .{signInWords(deps)}));
     }
 
+    // A file by its path, across the datasets the caller may read.
+    if (eql(method, "GET") and std.mem.startsWith(u8, target, "/v0/files?")) {
+        const files_route: DatasetRoute = .{ .name = "", .action = "files", .query = target["/v0/files?".len..] };
+        // A form's '+' is a space, before the percent signs are undone.
+        const q = if (files_route.queryParam("q")) |raw| blk: {
+            const copy = try arena.dupe(u8, raw);
+            std.mem.replaceScalar(u8, copy, '+', ' ');
+            break :blk std.Uri.percentDecodeInPlace(copy);
+        } else "";
+        if (tokenOk(deps.token, auth_header)) return findFiles(arena, deps, scope, null, q);
+        if (caller.account) |account| return findFiles(arena, deps, scope, account, q);
+        return errorResponse(arena, .unauthorized, "finding files needs you signed in", try std.fmt.allocPrint(arena, "Run the sign-in again: {s} on the dashboard, or the server token.", .{signInWords(deps)}));
+    }
+
     const route = parseDatasetRoute(target) orelse
         return errorResponse(arena, .not_found, "no such route", "Update cid and try again.");
 
@@ -630,6 +644,67 @@ const Listing = struct {
 const listing_notes = "240";
 const listing_message = "100";
 const listing_messages = "3";
+
+/// Datasets a file search reads at most, newest push first.
+const find_datasets_max = 200;
+/// Files a file search answers with at most.
+const find_files_max = 50;
+
+/// A file by its path, across datasets (docs/roadmap.md, U17's last part):
+/// the path column of each readable dataset's newest version, from the
+/// browse index the server already keeps for it. Light by design (the
+/// owner's rule, 2026-11-28): no index of every path and no table of its
+/// own; an index not on this server's disk is never built or fetched for
+/// it, and the answer says how many datasets were not searched. Restricted
+/// datasets are left out: a path can be content (invariant 11).
+fn findFiles(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: ?[]const u8, raw_q: []const u8) HandleError!Response {
+    const q = std.mem.trim(u8, raw_q, " \t");
+    if (q.len < 3 or q.len > 200)
+        return errorResponse(arena, .bad_request, "a file is found by three characters of its path or more", "Type more of the file's name.");
+    const Row = struct {
+        pub const nilo_table = .projection;
+        name: []const u8,
+        head: []const u8,
+    };
+    const rows = deps.db.raw(Row, scope, "SELECT d.name, h.commit_id::text AS head FROM datasets d " ++
+        "JOIN refs h ON h.dataset_id = d.dataset_id AND h.name = 'main' AND h.kind = 'branch' " ++
+        "WHERE NOT d.restricted AND ($1::text IS NULL OR EXISTS (SELECT 1 FROM access a WHERE a.dataset_id = d.dataset_id AND a.account_id = $1)) " ++
+        "ORDER BY (SELECT max(c.recorded_at) FROM commits c WHERE c.dataset_id = d.dataset_id) DESC NULLS LAST, d.name " ++
+        "LIMIT " ++ std.fmt.comptimePrint("{d}", .{find_datasets_max + 1}), .{account}) catch return error.Db;
+    const capped = rows.len > find_datasets_max;
+    const considered = rows[0..@min(rows.len, find_datasets_max)];
+    const cwd = std.Io.Dir.cwd();
+    cwd.createDirPath(deps.io, deps.browse_dir) catch return error.Storage;
+    const dir = cwd.realPathFileAlloc(deps.io, deps.browse_dir, arena) catch return error.Storage;
+    var items: std.ArrayList([]const u8) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    for (considered) |r| {
+        const files = browse_mod.Files.of(arena, dir, r.head) catch return error.OutOfMemory;
+        if (cwd.statFile(deps.io, files.items, .{})) |_| {
+            try items.append(arena, files.items);
+            try names.append(arena, r.name);
+        } else |_| {}
+    }
+    var found: []browse_mod.FoundFile = &.{};
+    if (items.items.len > 0) {
+        var db = try duckFor(arena, deps, dir);
+        defer db.close();
+        found = try browseQuery(deps, browse_mod.findPaths, .{ arena, &db, items.items, q, find_files_max + 1 });
+    }
+    const Hit = struct { dataset: []const u8, path: []const u8, size: u64 };
+    const shown = found[0..@min(found.len, find_files_max)];
+    const hits = try arena.alloc(Hit, shown.len);
+    for (hits, shown) |*h, f| h.* = .{ .dataset = names.items[f.index], .path = f.path, .size = f.size };
+    return json(arena, .ok, .{
+        .files = hits,
+        .more = found.len > find_files_max,
+        .searched = items.items.len,
+        // Readable, but their newest version's index is not on this
+        // server's disk yet: their own Files tab finds a file there.
+        .not_searched = considered.len - items.items.len + (if (capped) @as(usize, 1) else 0),
+        .capped = capped,
+    });
+}
 
 fn listDatasets(arena: std.mem.Allocator, deps: *Deps, scope: anytype, account: ?[]const u8, opts: Listing) HandleError!Response {
     const Row = struct {
